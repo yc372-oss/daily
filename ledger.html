@@ -1468,5 +1468,116 @@ let lastDay = today();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (today() !== lastDay) { lastDay = today(); Q.date = today(); } runAuto(); render(); } });
 render();
 </script>
+<script>
+/* ================= Google 同步 =================
+   資料除了存在這支手機，也存到 Sean 的 Google 試算表（記帳系統的 Apps Script）。
+   金鑰沿用記帳頁的 #k=（存在這個網站的 localStorage 'k'），不會送到 GitHub。 */
+const SYNC_API = 'https://script.google.com/macros/s/AKfycbydQaY5WjpighIQq6AybwzmHvhS0sniYqnCxVNXxJ7eif1na1t7eYro398mivRPUH0v/exec';
+const SY = {
+  key: '', rev: 0, dirty: false, busy: false, gen: 0, last: '', err: '', t: null, oldDone: false,
+  init() {
+    const m = location.hash.match(/k=([A-Za-z0-9_-]+)/);
+    if (m) { localStorage.setItem('k', m[1]); history.replaceState(null, '', location.pathname); }
+    SY.key = localStorage.getItem('k') || '';
+    try { const s = JSON.parse(localStorage.getItem('ledger_sync') || '{}'); SY.rev = s.rev || 0; SY.dirty = !!s.dirty; SY.last = s.last || ''; } catch (e) {}
+    if (SY.key) SY.pull();
+  },
+  keep() { localStorage.setItem('ledger_sync', JSON.stringify({rev: SY.rev, dirty: SY.dirty, last: SY.last})); },
+  call(fn, args) {
+    return fetch(SYNC_API, {method: 'POST', body: JSON.stringify({rpc: fn, args: [SY.key, ...args]})})
+      .then(r => { if (!r.ok) throw new Error('連線錯誤 ' + r.status); return r.json(); })
+      .then(r => { if (!r || r.ok === false && !r.conflict) throw new Error((r && r.error) || '沒有回應'); return r; });
+  },
+  touched() { SY.gen++; SY.dirty = true; SY.keep(); clearTimeout(SY.t); SY.t = setTimeout(SY.push, 1500); },
+  adopt(r) {
+    const d = JSON.parse(r.data); const fr = freshState();
+    for (const k in fr) if (d[k] === undefined) d[k] = fr[k];
+    for (const k in fr.settings) if (d.settings[k] === undefined) d.settings[k] = fr.settings[k];
+    S = d; localStorage.setItem(KEY, JSON.stringify(S));
+    SY.rev = r.rev; SY.dirty = false; SY.last = r.saved || ''; SY.keep();
+    SY.quiet = true; applyTheme(); runAuto(); SY.quiet = false; if (SY.dirty === false && S.tx.length) localStorage.setItem(KEY, JSON.stringify(S)); drawHeader(); render();
+  },
+  async pull() {
+    if (!SY.key || SY.busy) return;
+    SY.busy = true; let r;
+    try { r = await SY.call('webLedgerLoad', []); SY.err = ''; } catch (e) { SY.busy = false; SY.err = e.message; SY.status(); return; }
+    SY.busy = false;
+    if (!r.data) { SY.rev = r.rev; await SY.push(true); }            // 雲端還是空的：把這支手機的資料放上去
+    else if (r.rev > SY.rev) { if (!SY.dirty || !S.tx.length) SY.adopt(r); else SY.conflict(r); }
+    else if (SY.dirty) await SY.push();
+    if (!SY.oldDone) SY.importOld();
+    SY.status();
+  },
+  async push(first) {
+    if (!SY.key || SY.busy) return;
+    clearTimeout(SY.t); SY.busy = true; const g = SY.gen;
+    let r;
+    try { r = await SY.call('webLedgerSave', [JSON.stringify(S), SY.rev, false]); SY.err = ''; }
+    catch (e) { SY.busy = false; SY.err = e.message; SY.status(); SY.t = setTimeout(SY.push, 30000); return; }
+    SY.busy = false;
+    if (r.conflict) { if (first || !S.tx.length) SY.adopt(r); else SY.conflict(r); return; }
+    SY.rev = r.rev; SY.last = r.saved; if (g === SY.gen) SY.dirty = false; SY.keep(); SY.status();
+    if (SY.dirty) SY.t = setTimeout(SY.push, 1500);
+  },
+  conflict(r) {
+    let n = '?'; try { n = JSON.parse(r.data).tx.length; } catch (e) {}
+    UI.sheet('雲端有比較新的資料', `<p style="font-size:15px;margin:6px 2px 16px">另一支手機或電腦在 ${esc(r.saved || '')} 存過記帳本（雲端 ${n} 筆，這裡 ${S.tx.length} 筆）。要用哪一份？</p>
+      <div class="grid2"><button class="btn block" onclick="UI.closeSheet();SY.forceMine()">用這支手機的</button><button class="btn p block" onclick="UI.closeSheet();SY.useCloud()">用雲端的</button></div>`, {stack: true});
+    SY._r = r;
+  },
+  useCloud() { SY.adopt(SY._r); toast('已換成雲端的資料'); },
+  async forceMine() { try { const r = await SY.call('webLedgerSave', [JSON.stringify(S), SY.rev, true]); SY.rev = r.rev; SY.last = r.saved; SY.dirty = false; SY.keep(); toast('已用這支手機的資料更新雲端'); } catch (e) { SY.err = e.message; } SY.status(); },
+  status() { const el = document.getElementById('syncst'); if (el) el.innerHTML = SY.text(); },
+  text() {
+    if (!SY.key) return '尚未連上 Google。請從試算表「記帳」選單的連結（或手機 QR Code）開一次記帳頁，再回來這裡。';
+    if (SY.err) return '⚠️ 同步失敗：' + esc(SY.err) + '（資料還在這支手機，連上網會自動再試）';
+    if (SY.busy) return '同步中…';
+    return (SY.dirty ? '有變更，等一下會自動存到 Google' : '✅ 已存到 Google 試算表') + (SY.last ? '・上次 ' + esc(SY.last.slice(5, 16)) : '');
+  },
+  /* 舊記帳系統的明細：帶入還沒帶過的（刷卡通知等之後新增的也會自動帶進來） */
+  async importOld() {
+    SY.oldDone = true; let r;
+    try { r = await SY.call('webLedgerOld', []); } catch (e) { return; }
+    S.oldSeen = S.oldSeen || {};
+    const MAP = {餐飲: '餐飲美食', 交通: '交通與愛車', 日用品: '日用品', 購物: '購物消費', 居家: '居住與水電', 醫療: '醫療保健', 教育: '教育學習', 娛樂: '休閒娛樂', 保險: '保險與稅費', 房貸: '貸款還款', 車貸: '貸款還款', 孝親: '人情交際', 其他: '其他支出', 薪資: '薪資', 其他收入: '其他收入'};
+    let n = 0, seen = 0;
+    for (const o of r.rows) {
+      if (S.oldSeen[o.id]) continue;
+      S.oldSeen[o.id] = 1; seen++;
+      if (o.status !== '正常' || (o.io !== '支出' && o.io !== '收入') || !o.amt) continue;
+      const type = o.io === '收入' ? 'inc' : 'exp', parent = r.parents[o.cat] || '', top = parent || o.cat;
+      const nm = MAP[top] || top || (type === 'inc' ? '其他收入' : '其他支出');
+      let c = S.cats.find(x => x.type === type && x.name === nm);
+      if (!c) { c = {id: uid(), type, name: nm, icon: type === 'inc' ? '💰' : '📦', group: '舊系統', color: 8, hidden: false}; S.cats.push(c); }
+      let note = (parent ? o.cat + '・' : '') + o.name;
+      if (o.shop && o.name.indexOf(o.shop) < 0 && o.shop.indexOf(o.name) < 0) note += '（' + o.shop + '）';
+      if (o.note) note += '｜' + o.note;
+      if (o.book === '公帳') note = '【公帳】' + note;
+      let acctId = '';
+      if (o.pay) {
+        const cd = r.cards.find(x => x.name === o.pay) || r.cards.find(x => x.keys.split(',').some(k => k.trim() && k.trim() === o.pay));
+        const name = cd ? cd.name : '末四碼 ' + o.pay;
+        let a = S.accounts.find(x => x.kind === 'card' && x.name === name);
+        if (!a) { a = {id: uid(), kind: 'card', name, type: '', icon: '💳', init: 0, closeDay: (cd && cd.close) || 25, payDay: (cd && cd.pay) || 10, limit: '', payFrom: '', rate: '', monthly: '', principal: '', endDate: ''}; S.accounts.push(a); }
+        acctId = a.id;
+      }
+      const ts = Date.parse(o.time.replace(' ', 'T') + ':00+08:00') || Date.now();
+      addTx({type, date: o.time.slice(0, 10), amt: o.amt, cur: 'TWD', cat: c.id, note, acct: acctId, payer: S.settings.defPayer, forWhom: S.settings.defFor, src: 'old', ts, old: {id: o.id, cat: o.cat, pay: o.pay, book: o.book, tag: o.tag}});
+      n++;
+    }
+    if (!seen) return;
+    save(); runAuto(); render();
+    if (n) toast('從舊記帳系統帶入 ' + n + ' 筆');
+  }
+};
+const _save0 = save;
+save = function () { _save0(); if (SY.key && !SY.quiet) SY.touched(); };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') SY.pull(); });
+// 設定頁加上同步狀態
+const _ps = P.settings;
+P.settings = () => _ps().replace('<h3 class="st"><span>匯出與備份</span></h3>', `<h3 class="st"><span>Google 同步</span></h3><div class="card"><div id="syncst" class="hint" style="margin:0">${SY.text()}</div>${SY.key ? '<button class="btn sm block" style="margin-top:10px" onclick="SY.oldDone=false;SY.pull()">立即同步（含舊記帳系統新進的帳）</button>' : ''}</div><h3 class="st"><span>匯出與備份</span></h3>`)
+  .replace('資料只存在這支手機的瀏覽器裡（不會上傳），建議每月匯出一次備份。', SY.key ? '資料會自動存到你的 Google 試算表，換手機登入同一個連結就能接著用。' : '資料只存在這支手機的瀏覽器裡（不會上傳），建議每月匯出一次備份。');
+SY.init();
+</script>
 </body>
 </html>
