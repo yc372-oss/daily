@@ -693,7 +693,7 @@ P.quick = () => {
   const flags = [Q.cur !== 'TWD' ? '💱' + Q.cur : '', Q.inst > 1 ? '分 ' + Q.inst + ' 期' : '', proj && T === 'exp' ? '✈️' + proj.name : ''].filter(Boolean);
   const moreDot = S.drafts.length ? `<span style="position:absolute;top:-2px;right:-2px;min-width:18px;height:18px;border-radius:9px;background:var(--pink);color:#fff;font-size:11px;font-weight:800;display:grid;place-items:center;padding:0 4px">${S.drafts.length}</span>` : '';
   return `<div class="qe">
-  <div style="display:grid;grid-template-columns:1fr 40px;gap:8px;align-items:center"><div class="seg"><button class="${T === 'exp' ? 'on' : ''}" onclick="QE.type('exp')">支出</button><button class="${T === 'inc' ? 'on' : ''}" onclick="QE.type('inc')">收入</button><button class="${T === 'tr' ? 'on' : ''}" onclick="QE.type('tr')">資金流動</button></div><button class="iconbtn" style="box-shadow:none;background:var(--chip);font-weight:800;font-size:18px" onclick="QE.tools()" aria-label="更多工具">⋯${moreDot}</button></div>
+  <div style="display:grid;grid-template-columns:1fr 40px 40px;gap:8px;align-items:center"><div class="seg"><button class="${T === 'exp' ? 'on' : ''}" onclick="QE.type('exp')">支出</button><button class="${T === 'inc' ? 'on' : ''}" onclick="QE.type('inc')">收入</button><button class="${T === 'tr' ? 'on' : ''}" onclick="QE.type('tr')">資金流動</button></div><button class="iconbtn" style="box-shadow:none;background:var(--chip);font-size:18px" onclick="UI.go('say');setTimeout(()=>SAY.mic(),80)" aria-label="用說的記帳">🎤</button><button class="iconbtn" style="box-shadow:none;background:var(--chip);font-weight:800;font-size:18px" onclick="QE.tools()" aria-label="更多工具">⋯${moreDot}</button></div>
   <div class="cgrid">${grid}</div>
   <div class="amtrow">${T === 'tr' ? icHTML(icon, {color: 4}) : icHTML(icon, c)}<div style="min-width:0"><input id="qnote" placeholder="${T === 'exp' ? '項目（打「午餐150」自動帶）' : T === 'inc' ? '項目（可不填）' : '說明（可不填）'}" value="${esc(Q.note)}" oninput="QE.note(this.value)" onkeydown="if(event.key==='Enter'){this.blur();}" enterkeyhint="done"><div class="cl">${T === 'tr' ? '資金流動・不算收支' : esc([c ? c.name : ''].concat(flags).join('・'))}</div></div><div><div class="big" id="qamt">${foreign ? '<small>' + Q.cur + '</small>' + amt.toLocaleString('en-US', {maximumFractionDigits: 2}) : '<small>NT$</small>' + amt.toLocaleString('en-US', {maximumFractionDigits: 2})}</div>${foreign ? `<div class="fx num" id="qfx">${Q.rate ? '≈ ' + fmt(amt * Q.rate) + '・匯率 ' + Q.rate + '（' + md(Q.rateDate || Q.date) + ' 鎖定）' : '抓匯率中…'}</div>` : Q.inst > 1 ? `<div class="fx num">每期約 ${fmt(Math.floor(amt / Q.inst))}</div>` : ''}</div></div>
   <div class="pad">${['1','2','3','⌫','4','5','6','+','7','8','9','−','.','0','00','C'].map(k => `<button class="${k === '⌫' ? 'bs' : '+−C'.includes(k) ? 'op' : ''}" onclick="QE.key('${k}')">${k}</button>`).join('')}</div>
@@ -903,23 +903,26 @@ const OCR = {
 <script>
 /* ================= 明細 ================= */
 P.list = () => {
-  const f = V.lf; let L = txOfMonth(V.ym);
+  const f = V.lf, Q = (f.q || '').trim(); let L = Q ? S.tx.slice() : txOfMonth(V.ym);  // 有關鍵字就找全部月份
   if (f.type !== 'all') L = L.filter(t => t.type === f.type);
   if (f.cat) L = L.filter(t => t.cat === f.cat);
-  if (f.q) { const q = f.q.toLowerCase(); L = L.filter(t => ((t.note || '') + catName(t) + acctName(t.acct) + (t.forWhom || '')).toLowerCase().includes(q)); }
+  if (Q) { const ws = Q.toLowerCase().split(/\s+/).filter(Boolean); L = L.filter(t => { const h = [t.note, catName(t), acctName(t.acct), acctName(t.to), t.forWhom, t.payer, t.old && t.old.cat, t.old && t.old.tag].join(' ').toLowerCase(); return ws.every(w => h.includes(w)); }); }
   L.sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
   const e = sum(L.filter(t => t.type === 'exp'), t => t.amt), i = sum(L.filter(t => t.type === 'inc'), t => t.amt);
   const days = {}; L.forEach(t => (days[t.date] = days[t.date] || []).push(t));
   const usedCats = byCat(txOfMonth(V.ym).filter(t => t.type !== 'tr' && t.cat));
+  const last = Q && L.length ? L.reduce((m, t) => t.date > m ? t.date : m, L[0].date) : '';
+  const ago = last ? Math.round((pd(today()) - pd(last)) / 864e5) : 0, agoTxt = ago === 0 ? '今天' : ago === 1 ? '昨天' : ago > 0 ? ago + ' 天前' : '';
+  const ymd = d => d.slice(0, 4) + '/' + md(d);
   let h = `<h2 class="pt">${esc(pname('list'))}</h2>
-  <div class="card"><div class="grid3" style="text-align:center"><div><div class="lab">支出</div><b class="num exp">${fmt(e)}</b></div><div><div class="lab">收入</div><b class="num inc">${fmt(i)}</b></div><div><div class="lab">結餘</div><b class="num">${fmt(i - e)}</b></div></div></div>
-  <div class="row" style="margin-bottom:8px"><input placeholder="🔍 搜尋項目、分類、帳戶" value="${esc(f.q)}" oninput="V.lf.q=this.value;clearTimeout(V._q);V._q=setTimeout(()=>{render();const s=document.querySelector('#page input');s.focus();s.setSelectionRange(s.value.length,s.value.length)},350)"></div>
+  ${Q ? `<div class="card"><div style="font-weight:800;margin-bottom:6px">「${esc(Q)}」全部月份找到 <span class="num">${L.length}</span> 筆</div>${last ? `<div class="grid3" style="text-align:center"><div><div class="lab">上一次</div><b class="num">${ymd(last)}</b><div class="hint">${agoTxt}</div></div><div><div class="lab">支出合計</div><b class="num exp">${fmt(e)}</b></div><div><div class="lab">平均一次</div><b class="num">${fmt(Math.round(e / Math.max(1, L.filter(t => t.type === 'exp').length)))}</b></div></div>` : '<div class="hint">找不到，換個說法試試（例如只打「糯米」）</div>'}</div>` : `<div class="card"><div class="grid3" style="text-align:center"><div><div class="lab">支出</div><b class="num exp">${fmt(e)}</b></div><div><div class="lab">收入</div><b class="num inc">${fmt(i)}</b></div><div><div class="lab">結餘</div><b class="num">${fmt(i - e)}</b></div></div></div>`}
+  <div class="row" style="margin-bottom:8px;position:relative"><input placeholder="🔍 搜尋全部月份，例如：糯米腸" style="padding-right:40px" value="${esc(f.q)}" oninput="V.lf.q=this.value;clearTimeout(V._q);V._q=setTimeout(()=>{render();const s=document.querySelector('#page input');s.focus();s.setSelectionRange(s.value.length,s.value.length)},350)">${Q ? `<button aria-label="清除搜尋" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);width:30px;height:30px;border-radius:15px;background:var(--chip);color:var(--sub);font-weight:800" onclick="V.lf.q='';render()">✕</button>` : ''}</div>
   <div class="chips" style="margin-bottom:6px">${[['all','全部'],['exp','支出'],['inc','收入'],['tr','資金流動']].map(x => `<button class="chipbtn ${f.type === x[0] ? 'on' : ''}" onclick="V.lf.type='${x[0]}';render()">${x[1]}</button>`).join('')}
   <label class="chipbtn ${f.cat ? 'on' : ''}" style="position:relative;display:inline-flex;align-items:center">${f.cat ? esc((cat(f.cat) || {}).name) : '分類 ▾'}<select style="position:absolute;inset:0;opacity:0" onchange="V.lf.cat=this.value;render()"><option value="">全部分類</option>${usedCats.map(c => `<option value="${c.id}" ${c.id === f.cat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label></div>`;
-  if (!L.length) h += `<div class="card"><div class="empty">這個月還沒有紀錄<br><br><button class="btn y" onclick="UI.go('quick')">去記一筆</button></div></div>`;
+  if (!L.length && !Q) h += `<div class="card"><div class="empty">這個月還沒有紀錄<br><br><button class="btn y" onclick="UI.go('quick')">去記一筆</button></div></div>`;
   for (const d of Object.keys(days)) {
     const de = sum(days[d].filter(t => t.type === 'exp'), t => t.amt);
-    h += `<div class="dayhd"><span class="num">${md(d)}（${wk(d)}）</span><span class="num">${de ? '支出 ' + fmt(de) : ''}</span></div><div class="card" style="padding:2px 12px">${days[d].map(t => txRow(t)).join('')}</div>`;
+    h += `<div class="dayhd"><span class="num">${Q ? ymd(d) : md(d)}（${wk(d)}）</span><span class="num">${de ? '支出 ' + fmt(de) : ''}</span></div><div class="card" style="padding:2px 12px">${days[d].map(t => txRow(t)).join('')}</div>`;
   }
   return h + `<button class="btn block" style="margin-top:6px" onclick="TX.newPrefill({date:V.ym===ymOf(today())?today():V.ym+'-01'})">＋ 補記一筆（可選任何日期）</button>`;
 };
@@ -1578,6 +1581,166 @@ const _ps = P.settings;
 P.settings = () => _ps().replace('<h3 class="st"><span>匯出與備份</span></h3>', `<h3 class="st"><span>Google 同步</span></h3><div class="card"><div id="syncst" class="hint" style="margin:0">${SY.text()}</div>${SY.key ? '<button class="btn sm block" style="margin-top:10px" onclick="SY.oldDone=false;SY.pull()">立即同步（含舊記帳系統新進的帳）</button>' : ''}</div><h3 class="st"><span>匯出與備份</span></h3>`)
   .replace('資料只存在這支手機的瀏覽器裡（不會上傳），建議每月匯出一次備份。', SY.key ? '資料會自動存到你的 Google 試算表，換手機登入同一個連結就能接著用。' : '資料只存在這支手機的瀏覽器裡（不會上傳），建議每月匯出一次備份。');
 SY.init();
+</script>
+<script>
+/* ================= 一句話記帳（打字或用說的 → 整理成表格 → 確認後記下來） =================
+   跟舊記帳頁一樣：一次可以講好幾筆（「午餐牛肉麵 150、珍奶 60」），用 Google（Gemini）幫忙拆開和分類；
+   連不上時改用手機自己判斷。整理好先放在表格裡，可以改日期、分類、品名、金額，確認後才入帳。 */
+PAGES.say = ['一句話記帳', '🎤', 3];
+(function addSayToMenu() {
+  if (!DEF_MENU[0].pages.includes('say')) DEF_MENU[0].pages.splice(1, 0, 'say');
+  if (!S.menu.some(g => g.pages.includes('say'))) {
+    const g = S.menu.find(g => g.pages.includes('quick')) || S.menu[0];
+    g.pages.splice(g.pages.indexOf('quick') + 1, 0, 'say'); save(); drawDrawer();
+  }
+})();
+const SAY = {text: '', rows: [], busy: false, msg: '', err: false, acct: '',
+  say(m, err) { SAY.msg = m || ''; SAY.err = !!err; const el = document.getElementById('saymsg'); if (el) { el.textContent = SAY.msg; el.style.color = err ? 'var(--pink)' : 'var(--sub)'; } },
+  blank() { return {date: today(), type: 'exp', cat: (visCats('exp').find(c => c.name === '餐飲美食') || visCats('exp')[0] || {}).id, note: '', amt: ''}; },
+  add() { SAY.keep(); SAY.rows.push(SAY.blank()); render(); setTimeout(() => { const l = document.querySelectorAll('.strow .sn'); if (l.length) l[l.length - 1].focus(); }, 50); },
+  del(i) { SAY.keep(); SAY.rows.splice(i, 1); render(); },
+  keep() {  // 把表格裡改過的值存回來（重畫前呼叫）
+    const t = document.getElementById('saytext'); if (t) SAY.text = t.value;
+    const a = document.getElementById('sayacct'); if (a) SAY.acct = a.value;
+    document.querySelectorAll('.strow').forEach(r => { const o = SAY.rows[+r.dataset.i]; if (!o) return;
+      o.date = r.querySelector('.sd').value || o.date; const cv = r.querySelector('.sc').value; o.type = cv.split(':')[0]; o.cat = cv.split(':')[1];
+      o.note = r.querySelector('.sn').value.trim(); o.amt = r.querySelector('.sa').value; });
+  },
+  local(text) {  // 連不上 Google 時：用頓號、逗號、換行拆開，最後一個數字當金額
+    const T = today(), out = [];
+    for (let s of String(text).split(/[、，,；;\n]+/)) {
+      s = s.trim(); if (!s) continue;
+      let date = T; if (/前天/.test(s)) date = addDays(T, -2); else if (/昨天|昨晚/.test(s)) date = addDays(T, -1);
+      const m = s.match(/(\d+(?:\.\d+)?)\s*(元|塊)?(?!.*\d)/); if (!m) continue;
+      const note = (s.slice(0, m.index) + s.slice(m.index + m[0].length)).replace(/昨天|前天|今天|花了|花|共|\$|NT/g, '').trim();
+      const type = /薪水|薪資|收入|獎金|退款|入帳/.test(s) ? 'inc' : 'exp';
+      out.push({date, type, cat: guessCat(note, type) || (visCats(type).find(c => /其他/.test(c.name)) || visCats(type)[0]).id, note, amt: +m[1]});
+    }
+    return out;
+  },
+  async parse() {
+    SAY.keep(); const text = SAY.text.trim(); if (!text) { SAY.say('先打字或按 🎤 說一句', true); return; }
+    if (SAY.busy) return; SAY.busy = true; SAY.say('整理中…');
+    let rows = null;
+    if (SY.key) {
+      try {
+        const names = t => visCats(t).map(c => c.name);
+        const r = await SY.call('webLedgerParse', [text, names('exp'), names('inc'), today()]);
+        if (r && r.ok && Array.isArray(r.items)) rows = r.items.map(it => {
+          const type = it.type === 'inc' ? 'inc' : 'exp';
+          const c = visCats(type).find(c => c.name === it.category) || cat(guessCat(it.name, type)) || visCats(type).find(c => /其他/.test(c.name)) || visCats(type)[0];
+          return {date: /^\d{4}-\d\d-\d\d$/.test(it.date || '') ? it.date : today(), type, cat: c.id, note: String(it.name || '').trim(), amt: +it.amount || ''};
+        }).filter(r => r.amt || r.note);
+      } catch (e) { rows = null; }
+    }
+    if (!rows) rows = SAY.local(text);
+    SAY.busy = false;
+    if (!rows.length) { SAY.say('看不出金額，例如：午餐 150、珍奶 60', true); return; }
+    SAY.rows = SAY.rows.filter(r => r.note || r.amt).concat(rows); SAY.text = ''; SAY.say('整理好了，確認表格沒問題就按「全部記下來」'); render();
+  },
+  commit() {
+    SAY.keep(); const ok = SAY.rows.filter(r => +r.amt > 0); if (!ok.length) { SAY.say('表格裡沒有金額', true); return; }
+    const acctId = SAY.acct || Q.acct || (payable()[0] || {}).id || '';
+    for (const r of ok) {
+      addTx({type: r.type, date: r.date, amt: +r.amt, cur: 'TWD', cat: r.cat, note: r.note, acct: r.type === 'inc' ? ((acct(acctId) || {}).kind === 'asset' ? acctId : (assets()[0] || {}).id || '') : acctId, payer: S.settings.defPayer, forWhom: S.settings.defFor, src: 'say'});
+      if (r.note && r.cat) S.learn[r.note.toLowerCase()] = r.cat;
+    }
+    const tot = ok.reduce((s, r) => s + (r.type === 'exp' ? +r.amt : 0), 0);
+    SAY.rows = SAY.rows.filter(r => !(+r.amt > 0)); save(); runAuto(); render();
+    toast(`記好 ${ok.length} 筆` + (tot ? `・支出 ${fmt(tot)}` : ''));
+  },
+  /* ---- 用說的：直接錄音，停頓 1.5 秒自動結束（跟舊記帳頁同一套，聽寫用 Google） ---- */
+  rec: null,
+  mic() {
+    if (SAY.rec) { if (SAY.rec.state === 'recording') SAY.rec.stop(); return; }
+    if (!SY.key) { SAY.say('用說的需要先連上 Google（見「設定」的 Google 同步）', true); return; }
+    if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder)) { SAY.say('這個瀏覽器不能錄音，請用鍵盤上的 🎤 聽寫', true); return; }
+    SAY.keep();
+    const AC = window.AudioContext || window.webkitAudioContext; let ac = null;
+    try { ac = AC ? new AC() : null; if (ac && ac.resume) ac.resume(); } catch (e) { ac = null; }
+    SAY.rec = {state: 'starting', stop() {}};
+    navigator.mediaDevices.getUserMedia({audio: true}).then(stream => {
+      let mr, chunks = [], heard = !ac, quiet = 0, timer; const t0 = Date.now();
+      const end = () => { stream.getTracks().forEach(t => t.stop()); if (ac) try { ac.close(); } catch (e) {} };
+      try { mr = new MediaRecorder(stream); } catch (e) { end(); SAY.rec = null; return SAY.say('這支手機不能錄音', true); }
+      SAY.rec = mr; SAY.micOn(true);
+      if (ac) {
+        const an = ac.createAnalyser(), buf = new Uint8Array(1024); an.fftSize = 1024; ac.createMediaStreamSource(stream).connect(an);
+        timer = setInterval(() => { an.getByteTimeDomainData(buf); let m = 0; for (let i = 0; i < buf.length; i++) { const d = Math.abs(buf[i] - 128); if (d > m) m = d; }
+          if (m > 14) { heard = true; quiet = 0; } else quiet += 100; const age = Date.now() - t0;
+          if ((heard && quiet >= 1500 && age > 1200) || age > 30000 || (!heard && age > 8000)) { if (mr.state === 'recording') mr.stop(); } }, 100);
+      } else timer = setInterval(() => { if (Date.now() - t0 > 15000 && mr.state === 'recording') mr.stop(); }, 500);
+      mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+      mr.onstop = () => { clearInterval(timer); end(); SAY.rec = null; SAY.micOn(false);
+        if (!heard) return SAY.say('沒有聽到聲音，請再按一次 🎤', true);
+        SAY.send(new Blob(chunks, {type: mr.mimeType || 'audio/mp4'})); };
+      mr.start(); SAY.say('請說…說完停一下就會自動整理（再按一次 🎤 也可以結束）');
+    }, () => { SAY.rec = null; if (ac) try { ac.close(); } catch (e) {} SAY.say('麥克風沒有開啟，請按 🎤 後按「允許」', true); });
+  },
+  micOn(on) { const b = document.getElementById('saymic'); if (b) b.classList.toggle('rec', on); },
+  b64(buf) { const bytes = new Uint8Array(buf); let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); },
+  wav(samples, rate) {
+    const buf = new ArrayBuffer(44 + samples.length * 2), v = new DataView(buf), w = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, samples.length * 2, true);
+    for (let i = 0; i < samples.length; i++) { const x = Math.max(-1, Math.min(1, samples[i])); v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true); }
+    return buf;
+  },
+  async pack(blob) {  // 轉成 16kHz 單聲道 wav（小很多），不行就原檔送
+    const raw = async () => ({b64: SAY.b64(await blob.arrayBuffer()), mime: blob.type || 'audio/mp4'});
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext, OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext; if (!AC || !OAC) return raw();
+      const ac2 = new AC(); const audio2 = await new Promise((ok, bad) => { blob.arrayBuffer().then(b => { const p = ac2.decodeAudioData(b, ok, bad); if (p && p.catch) p.catch(() => {}); }, bad); });
+      try { ac2.close(); } catch (e) {}
+      const secs = Math.min(audio2.duration, 90), rate = 16000, oc = new OAC(1, Math.max(1, Math.ceil(secs * rate)), rate), src = oc.createBufferSource();
+      src.buffer = audio2; src.connect(oc.destination); src.start(0);
+      const r = await oc.startRendering(); return {b64: SAY.b64(SAY.wav(r.getChannelData(0), rate)), mime: 'audio/wav'};
+    } catch (e) { return raw(); }
+  },
+  async send(blob) {
+    SAY.say('聽寫中…');
+    try {
+      const p = await SAY.pack(blob), r = await SY.call('webVoiceText', [p.b64, p.mime]);
+      if (!r || r.ok === false || !r.text) return SAY.say((r && r.error) || '沒聽清楚，請再說一次', true);
+      SAY.keep(); SAY.text = (SAY.text ? SAY.text + '、' : '') + r.text; const t = document.getElementById('saytext'); if (t) t.value = SAY.text;
+      SAY.parse();
+    } catch (e) { SAY.say('聽寫失敗：' + e.message, true); }
+  }
+};
+P.say = () => {
+  qInit(); if (!SAY.acct) SAY.acct = Q.acct;
+  const catOpts = r => ['exp', 'inc'].map(t => `<optgroup label="${t === 'exp' ? '支出' : '收入'}">${visCats(t).map(c => `<option value="${t}:${c.id}" ${r.type === t && r.cat === c.id ? 'selected' : ''}>${esc(c.icon + ' ' + c.name)}</option>`).join('')}</optgroup>`).join('');
+  const sum = SAY.rows.reduce((s, r) => s + (r.type === 'exp' ? (+r.amt || 0) : 0), 0), n = SAY.rows.filter(r => +r.amt > 0).length;
+  const recent = S.tx.slice().sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 8);
+  return `<h2 class="pt">${esc(pname('say'))}</h2>
+  <div class="card"><textarea id="saytext" rows="2" placeholder="例如：午餐牛肉麵 150、珍奶 60、昨天加油 1200" style="width:100%;resize:none;font-size:16px">${esc(SAY.text)}</textarea>
+  <div class="grid2" style="margin-top:8px"><button id="saymic" class="btn block micbtn" onclick="SAY.mic()">🎤 用說的</button><button class="btn y block" onclick="SAY.parse()">整理成表格</button></div>
+  <div id="saymsg" class="hint" style="margin:8px 2px 0;min-height:18px;color:${SAY.err ? 'var(--pink)' : 'var(--sub)'}">${esc(SAY.msg || '一次可以說好幾筆，用「、」或停頓分開；說「昨天」會記在昨天。')}</div></div>
+  <h3 class="st"><span>登錄表格</span><button class="link" onclick="SAY.add()">＋ 新增一列</button></h3>
+  <div class="card stbl" style="padding:6px 10px">
+    <div class="strow sth"><span style="text-align:center">日期</span><span>品名／分類</span><span style="text-align:right;padding-right:6px">金額</span><span></span></div>
+    ${SAY.rows.length ? SAY.rows.map((r, i) => `<div class="strow" data-i="${i}"><label class="sdw num"><span>${md(r.date)}</span><input class="sd" type="date" value="${r.date}" onchange="this.previousElementSibling.textContent=md(this.value||today())"></label><input class="sn" value="${esc(r.note)}" placeholder="品名"><input class="sa num" type="number" inputmode="decimal" value="${r.amt}" placeholder="0"><button class="sx" onclick="SAY.del(${i})" aria-label="刪除這列">✕</button><span></span><select class="sc">${catOpts(r)}</select></div>`).join('') : '<div class="empty" style="padding:14px 0">打字或用說的，按「整理成表格」；也可以按「＋ 新增一列」直接填</div>'}
+  </div>
+  ${SAY.rows.length ? `<div class="fr" style="margin-top:4px"><label>支付方式</label><select id="sayacct">${acctOpts(payable(), SAY.acct)}</select></div>
+  <button class="savebtn" style="width:100%;margin-top:10px;letter-spacing:0;white-space:nowrap;font-size:17px" onclick="SAY.commit()">全部記下來（${n} 筆${sum ? '・' + fmt(sum) : ''}）</button>` : ''}
+  <h3 class="st"><span>最近記的</span><button class="link" onclick="UI.go('list')">看全部</button></h3>
+  <div class="card" style="padding:2px 12px">${recent.map(t => txRow(t)).join('') || '<div class="empty">還沒有紀錄</div>'}</div>`;
+};
+(function sayCss() {
+  const st = document.createElement('style');
+  st.textContent = `.strow{display:grid;grid-template-columns:52px minmax(0,1fr) 84px 22px;gap:4px 6px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+  .strow .sc{grid-column:2/4;height:30px!important;font-size:13px!important;color:var(--sub);background:transparent;border-color:transparent}
+  .sdw{position:relative;display:grid;place-items:center;height:34px;border-radius:10px;background:var(--chip);font-size:14px;font-weight:700}
+  .sdw .sd{position:absolute;inset:0;opacity:0;width:100%;height:100%}
+  .strow:last-child{border-bottom:0}.strow.sth{font-size:12px;color:var(--sub);font-weight:700;padding:2px 0 4px}
+  .strow input,.strow select{height:34px;padding:4px 6px;font-size:14px;min-width:0;width:100%;border-radius:10px}
+  
+  .strow .sa{text-align:right;font-variant-numeric:tabular-nums}.strow .sx{color:var(--sub);font-size:15px;height:34px}
+  .micbtn.rec{background:var(--pink)!important;color:#fff!important}`;
+  document.head.appendChild(st);
+})();
+drawNav && drawNav();
+if (V.page === 'say') render();
 </script>
 </body>
 </html>
