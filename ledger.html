@@ -320,7 +320,7 @@ const DEF_MENU = [
 function freshState() {
   return {
     v: 1, created: today(),
-    settings: {name: '', theme: 'light', members: ['我', '全家', 'Jean', 'Fei'], person: 'Jean', defPayer: '我', defFor: '全家', defAcct: '', dailyMode: 'all'},
+    settings: {name: '', theme: 'light', members: ['我', '全家', 'Jean', 'Fei'], person: 'Jean', defPayer: '我', defFor: '我', defAcct: '', dailyMode: 'all'},
     menu: JSON.parse(JSON.stringify(DEF_MENU)), names: {}, favs: ['dash', 'list', 'subs', 'cards'],
     cats: DEF_CATS.map((c, i) => ({id: 'c' + i, type: c[0], name: c[1], icon: c[2], group: c[3], color: c[4], hidden: false})),
     accounts: [{id: 'a_cash', kind: 'asset', type: '現金', name: '現金', icon: '💵', init: 0}],
@@ -374,10 +374,11 @@ function txOfMonth(ym, opt) {
   opt = opt || {};
   return S.tx.filter(t => t.date.slice(0, 7) === ym && (!opt.daily || !t.proj));
 }
+const isPub = t => t.book === 'pub';  // 公帳：不算進自己的收支，另外列出
 function monthTotals(ym, daily) {
-  const L = txOfMonth(ym, {daily});
+  const A = txOfMonth(ym, {daily}), L = A.filter(t => !isPub(t)), P = A.filter(t => isPub(t) && t.type === 'exp');
   const e = sum(L.filter(t => t.type === 'exp'), t => t.amt), i = sum(L.filter(t => t.type === 'inc'), t => t.amt);
-  return {e, i, n: i - e, L};
+  return {e, i, n: i - e, L, pe: sum(P, t => t.amt), pn: P.length};
 }
 function byCat(L) {
   const m = {};
@@ -386,11 +387,25 @@ function byCat(L) {
 }
 
 /* ================= 文字推分類 ================= */
+function cnNum(t) {  // 國字數字 → 阿拉伯數字（六十五 → 65、一百二 → 120、兩千五 → 2500）
+  const D = {零: 0, 〇: 0, 一: 1, 壹: 1, 二: 2, 貳: 2, 兩: 2, 三: 3, 參: 3, 四: 4, 肆: 4, 五: 5, 伍: 5, 六: 6, 陸: 6, 七: 7, 柒: 7, 八: 8, 捌: 8, 九: 9, 玖: 9}, U = {十: 10, 拾: 10, 百: 100, 佰: 100, 千: 1000, 仟: 1000};
+  let total = 0, sec = 0, num = 0, lastU = 0;
+  for (const ch of t) {
+    if (ch in D) num = D[ch];
+    else if (ch === '萬') { total += (sec + num) * 10000; sec = 0; num = 0; lastU = 10000; }
+    else if (ch in U) { sec += (num || (U[ch] === 10 ? 1 : 0)) * U[ch]; num = 0; lastU = U[ch]; }
+  }
+  if (num && lastU >= 100 && /[百千萬佰仟][一二兩三四五六七八九壹貳參肆伍陸柒捌玖]$/.test(t)) num *= lastU / 10;  // 一百五 = 150、兩萬五 = 25000
+  return total + sec + num;
+}
+function cnAmt(s) {  // 把句子裡的國字金額換成數字：「早餐六十五元」→「早餐65元」
+  return String(s).replace(/[零〇一二兩三四五六七八九十百千萬壹貳參肆伍陸柒捌玖拾佰仟]+(?=\s*(元|塊|圓|$))/g, m => /[十百千萬拾佰仟]/.test(m) || m.length === 1 || !/[一-龥]$/.test(m) ? String(cnNum(m)) : m);
+}
 function parseText(s) {
-  s = (s || '').trim(); let amt = null, note = s;
+  s = cnAmt(String(s || '').trim().replace(/[。．.！!？?，,]+$/, '').replace(/(錢|整)$/, '').replace(/^(今天|今日)/, '').trim()); let amt = null, note = s;
   let m = s.match(/^(.*?)[\s$]*([0-9][0-9,]*(?:\.\d+)?)\s*(元|塊|nt|NT)?\s*$/);
   if (m && m[1].trim()) { amt = +m[2].replace(/,/g, ''); note = m[1].trim(); }
-  else { m = s.match(/^\$?([0-9][0-9,]*(?:\.\d+)?)\s*(元|塊)?\s*(.+)$/); if (m) { amt = +m[1].replace(/,/g, ''); note = m[3].trim(); } }
+  else { m = s.match(/^\$?([0-9][0-9,]*(?:\.\d+)?)\s*(元|塊)?\s*(.*)$/); if (m) { amt = +m[1].replace(/,/g, ''); note = m[3].trim(); } }
   return {amt, note};
 }
 function guessCat(text, type) {
@@ -493,7 +508,7 @@ function runAuto() {
   // 訂閱 3 天內續約
   for (const s of S.subs) { const l = diffDays(T, s.next); if (l >= 0 && l <= 3) notify('ren' + s.id + s.next, s.name + (s.want ? ' 快到期（想取消）' : ' 即將扣款'), md(s.next) + '・' + (s.cur && s.cur !== 'TWD' ? fmtF(s.amt, s.cur) : fmt(s.amt)) + (s.want ? '・沒續訂會自動從清單消失' : ''), '🔁', 'subs'); }
   // 預算
-  const ym = curYm, L = txOfMonth(ym).filter(t => t.type === 'exp');
+  const ym = curYm, L = txOfMonth(ym).filter(t => t.type === 'exp' && !isPub(t));
   for (const id in S.budgets) {
     const b = +S.budgets[id]; if (!b) continue; const c = cat(id); if (!c) continue;
     const v = sum(L.filter(t => t.cat === id), t => t.amt);
@@ -525,7 +540,7 @@ function periodOfMonth(c, ym) { // 以結帳月份 ym 的帳單期間
 </script>
 <script>
 /* ================= 介面骨架 ================= */
-const V = {ym: ymOf(today()), page: 'quick', edit: false, popY: 0, lf: {type: 'all', q: '', cat: ''}};
+const V = {ym: ymOf(today()), page: 'quick', edit: false, popY: 0, lf: {type: 'all', q: '', cat: '', book: ''}};
 const P = {}; // 頁面 renderer
 let sheetStack = [];
 function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('on'), 2200); }
@@ -643,6 +658,7 @@ function txRow(t, onclick) {
   else { if (t.note) sub.push(catName(t)); sub.push(acctName(t.acct)); if (t.forWhom && t.forWhom !== S.settings.defFor) sub.push('為' + t.forWhom); amt = (t.type === 'exp' ? '-' : '+') + fmt(t.amt).replace('-', ''); cls = t.type; }
   if (t.cur && t.cur !== 'TWD' && t.famt) sub.push(fmtF(t.famt, t.cur));
   if (t.inst) sub.push('分期 ' + t.inst.i + '/' + t.inst.n);
+  if (t.book === 'pub') sub.unshift('公帳');
   if (t.src === 'fixed') sub.push('固定'); if (t.src === 'sub') sub.push('訂閱');
   if (t.proj) { const p = S.projects.find(p => p.id === t.proj); if (p) sub.push('✈️' + p.name); }
   return `<div class="li" onclick="${onclick || `TX.edit('${t.id}')`}">${t.type === 'tr' ? icHTML(icon, {color: 4}) : icHTML(icon, c)}<div style="min-width:0"><div class="t1">${esc(title)}</div><div class="t2">${esc(sub.join('・'))}</div></div><div class="amt ${cls}">${amt}</div></div>`;
@@ -693,7 +709,7 @@ P.quick = () => {
   const flags = [Q.cur !== 'TWD' ? '💱' + Q.cur : '', Q.inst > 1 ? '分 ' + Q.inst + ' 期' : '', proj && T === 'exp' ? '✈️' + proj.name : ''].filter(Boolean);
   const moreDot = S.drafts.length ? `<span style="position:absolute;top:-2px;right:-2px;min-width:18px;height:18px;border-radius:9px;background:var(--pink);color:#fff;font-size:11px;font-weight:800;display:grid;place-items:center;padding:0 4px">${S.drafts.length}</span>` : '';
   return `<div class="qe">
-  <div style="display:grid;grid-template-columns:1fr 40px 40px;gap:8px;align-items:center"><div class="seg"><button class="${T === 'exp' ? 'on' : ''}" onclick="QE.type('exp')">支出</button><button class="${T === 'inc' ? 'on' : ''}" onclick="QE.type('inc')">收入</button><button class="${T === 'tr' ? 'on' : ''}" onclick="QE.type('tr')">資金流動</button></div><button class="iconbtn" style="box-shadow:none;background:var(--chip);font-size:18px" onclick="UI.go('say');setTimeout(()=>SAY.mic(),80)" aria-label="用說的記帳">🎤</button><button class="iconbtn" style="box-shadow:none;background:var(--chip);font-weight:800;font-size:18px" onclick="QE.tools()" aria-label="更多工具">⋯${moreDot}</button></div>
+  <div style="display:grid;grid-template-columns:1fr ${T === 'tr' ? '' : '50px '}40px 40px;gap:6px;align-items:center"><div class="seg"><button class="${T === 'exp' ? 'on' : ''}" onclick="QE.type('exp')">支出</button><button class="${T === 'inc' ? 'on' : ''}" onclick="QE.type('inc')">收入</button><button class="${T === 'tr' ? 'on' : ''}" onclick="QE.type('tr')">資金流動</button></div>${T === 'tr' ? '' : `<button id="qbook" class="bookbtn ${Q.book === 'pub' ? 'pub' : ''}" onclick="Q.book=Q.book==='pub'?'':'pub';render()" aria-label="切換私帳或公帳">${Q.book === 'pub' ? '公帳' : '私帳'}</button>`}<button class="iconbtn" style="box-shadow:none;background:var(--chip);font-size:18px" onclick="UI.go('say');setTimeout(()=>SAY.mic(),80)" aria-label="用說的記帳">🎤</button><button class="iconbtn" style="box-shadow:none;background:var(--chip);font-weight:800;font-size:18px" onclick="QE.tools()" aria-label="更多工具">⋯${moreDot}</button></div>
   <div class="cgrid">${grid}</div>
   <div class="amtrow">${T === 'tr' ? icHTML(icon, {color: 4}) : icHTML(icon, c)}<div style="min-width:0"><input id="qnote" placeholder="${T === 'exp' ? '項目（打「午餐150」自動帶）' : T === 'inc' ? '項目（可不填）' : '說明（可不填）'}" value="${esc(Q.note)}" oninput="QE.note(this.value)" onkeydown="if(event.key==='Enter'){this.blur();}" enterkeyhint="done"><div class="cl">${T === 'tr' ? '資金流動・不算收支' : esc([c ? c.name : ''].concat(flags).join('・'))}</div></div><div><div class="big" id="qamt">${foreign ? '<small>' + Q.cur + '</small>' + amt.toLocaleString('en-US', {maximumFractionDigits: 2}) : '<small>NT$</small>' + amt.toLocaleString('en-US', {maximumFractionDigits: 2})}</div>${foreign ? `<div class="fx num" id="qfx">${Q.rate ? '≈ ' + fmt(amt * Q.rate) + '・匯率 ' + Q.rate + '（' + md(Q.rateDate || Q.date) + ' 鎖定）' : '抓匯率中…'}</div>` : Q.inst > 1 ? `<div class="fx num">每期約 ${fmt(Math.floor(amt / Q.inst))}</div>` : ''}</div></div>
   <div class="pad">${['1','2','3','⌫','4','5','6','+','7','8','9','−','.','0','00','C'].map(k => `<button class="${k === '⌫' ? 'bs' : '+−C'.includes(k) ? 'op' : ''}" onclick="QE.key('${k}')">${k}</button>`).join('')}</div>
@@ -721,8 +737,10 @@ const QE = {
   },
   note(v) {
     Q.note = v; if (Q.type === 'tr') return;
+    if (/公帳/.test(v) && Q.book !== 'pub') { Q.book = 'pub'; const b = document.querySelector('#qbook'); if (b) { b.classList.add('pub'); b.textContent = '公帳'; } }
     const p = parseText(v);
-    if (p.amt != null && /\d\s*(元|塊)?$/.test(v.trim())) { Q.expr = String(p.amt); }
+    if (p.amt != null && /\d\s*(元|塊|圓)?$/.test(cnAmt(v.trim().replace(/[。．.！!？?，,]+$/, '').replace(/(錢|整)$/, '')))) { Q.expr = String(p.amt); }
+    if (/^(昨天|昨晚)/.test(v.trim()) && Q.date === today()) { Q.date = addDays(today(), -1); } else if (/^前天/.test(v.trim()) && Q.date === today()) { Q.date = addDays(today(), -2); }
     const g = guessCat(p.note || v, Q.type);
     const changedCat = g && g !== qCat();
     if (changedCat) { if (Q.type === 'inc') Q.catI = g; else Q.catE = g; }
@@ -795,8 +813,9 @@ const QE = {
     if (!Q.acct) return toast('請先到「資產管理」新增帳戶');
     if (Q.type === 'tr' && (!Q.to || Q.to === Q.acct)) return toast('轉出和轉入要選不同帳戶');
     if (Q.cur !== 'TWD' && !Q.rate) return toast('匯率還沒抓到，請稍等或手動輸入');
-    let note = Q.note.trim(); if (Q.type !== 'tr') { const pt = parseText(note); if (pt.amt != null && pt.note) note = pt.note; }
+    let note = Q.note.trim(); if (Q.type !== 'tr') { const pt = parseText(note); if (pt.amt != null && pt.note) note = pt.note; note = note.replace(/[（(]?公帳[)）]?/g, ' ').replace(/\s+/g, ' ').trim(); }
     const base = {type: Q.type, cat: Q.type === 'tr' ? '' : qCat(), note, acct: Q.acct, src: 'manual'};
+    if (Q.type !== 'tr' && Q.book === 'pub') base.book = 'pub';
     if (Q.type === 'tr') base.to = Q.to; else { base.payer = Q.payer; base.forWhom = Q.forWhom; }
     if (Q.type === 'exp' && Q.proj) base.proj = Q.proj;
     const total = Q.cur === 'TWD' ? Math.round(amt) : Math.round(amt * Q.rate);
@@ -810,7 +829,7 @@ const QE = {
     if (base.note && base.cat) S.learn[base.note.toLowerCase()] = base.cat;
     S.lastTx = first.id; save();
     toast('已記下 ' + (base.note || (Q.type === 'tr' ? '資金流動' : catName(first))) + ' ' + fmt(total) + (Q.inst > 1 ? '（分 ' + Q.inst + ' 期）' : ''));
-    Q.expr = '0'; Q.note = ''; Q.inst = 1; if (Q.type === 'tr') Q.note = '';
+    Q.expr = '0'; Q.note = ''; Q.inst = 1; Q.book = ''; Q.forWhom = S.settings.defFor; Q.payer = S.settings.defPayer; if (Q.type === 'tr') Q.note = '';
     if (ymOf(Q.date) !== V.ym) V.ym = ymOf(Q.date);
     runAuto(); render();
   }
@@ -829,6 +848,7 @@ const TX = {
     ${t.cur && t.cur !== 'TWD' ? `<div class="fr"><label>外幣</label><div class="in2"><input value="${esc(t.cur + ' ' + (t.famt || ''))}" disabled><input value="匯率 ${t.rate || ''}" disabled></div></div>` : ''}
     ${tr ? '' : `<div class="fr"><label>分類</label><select onchange="TX.cur.cat=this.value">${catOpts(t.type, t.cat)}</select></div>`}
     <div class="fr"><label>項目</label><input value="${esc(t.note)}" onchange="TX.cur.note=this.value"></div>
+    ${tr ? '' : `<div class="fr"><label>帳別</label><div class="seg" style="flex:1">${[['', '私帳'], ['pub', '公帳']].map(x => `<button class="${(t.book || '') === x[0] ? 'on' : ''}" onclick="TX.cur.book='${x[0]}';if(!TX.cur.book)delete TX.cur.book;TX.form()">${x[1]}</button>`).join('')}</div></div>`}
     <div class="fr"><label>日期</label><input type="date" value="${t.date}" onchange="TX.cur.date=this.value||TX.cur.date"></div>
     <div class="fr"><label>${tr ? '轉出帳戶' : t.type === 'inc' ? '入帳帳戶' : '支付方式'}</label><select onchange="TX.cur.acct=this.value">${acctOpts(tr ? all : t.type === 'inc' ? all.filter(a => a.kind === 'asset') : all.filter(a => a.kind !== 'loan'), t.acct)}</select></div>
     ${tr ? `<div class="fr"><label>轉入帳戶</label><select onchange="TX.cur.to=this.value">${acctOpts(all, t.to, '請選擇')}</select></div>` : `<div class="fr"><label>${t.type === 'inc' ? '誰收的' : '誰付的'}</label><select onchange="TX.cur.payer=this.value">${memO(t.payer)}</select></div><div class="fr"><label>${t.type === 'inc' ? '給誰的' : '為誰花'}</label><select onchange="TX.cur.forWhom=this.value">${memO(t.forWhom)}</select></div>`}
@@ -840,7 +860,7 @@ const TX = {
   },
   save() {
     const t = TX.cur; if (!(t.amt > 0)) return toast('請輸入金額'); if (t.type === 'tr' && (!t.to || t.to === t.acct)) return toast('轉出和轉入要選不同帳戶');
-    if (t.type === 'tr') { t.cat = ''; delete t.payer; delete t.forWhom; } else delete t.to;
+    if (t.type === 'tr') { t.cat = ''; delete t.payer; delete t.forWhom; delete t.book; } else delete t.to;
     if (t.cat) { const c = cat(t.cat); if (c) t.catName = c.name; }
     if (TX.isNew) { addTx(t); S.lastTx = t.id; } else { const i = S.tx.findIndex(x => x.id === t.id); if (i >= 0) S.tx[i] = t; }
     if (t.note && t.cat) S.learn[t.note.toLowerCase()] = t.cat;
@@ -906,22 +926,24 @@ P.list = () => {
   const f = V.lf, Q = (f.q || '').trim(); let L = Q ? S.tx.slice() : txOfMonth(V.ym);  // 有關鍵字就找全部月份
   if (f.type !== 'all') L = L.filter(t => t.type === f.type);
   if (f.cat) L = L.filter(t => t.cat === f.cat);
+  if (f.book === 'pub') L = L.filter(isPub); else if (f.book === 'own') L = L.filter(t => !isPub(t));
   if (Q) { const ws = Q.toLowerCase().split(/\s+/).filter(Boolean); L = L.filter(t => { const h = [t.note, catName(t), acctName(t.acct), acctName(t.to), t.forWhom, t.payer, t.old && t.old.cat, t.old && t.old.tag].join(' ').toLowerCase(); return ws.every(w => h.includes(w)); }); }
   L.sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
-  const e = sum(L.filter(t => t.type === 'exp'), t => t.amt), i = sum(L.filter(t => t.type === 'inc'), t => t.amt);
+  const LC = f.book === 'pub' ? L : L.filter(t => !isPub(t)), e = sum(LC.filter(t => t.type === 'exp'), t => t.amt), i = sum(LC.filter(t => t.type === 'inc'), t => t.amt), pe = f.book === 'pub' ? 0 : sum(L.filter(t => isPub(t) && t.type === 'exp'), t => t.amt);
   const days = {}; L.forEach(t => (days[t.date] = days[t.date] || []).push(t));
   const usedCats = byCat(txOfMonth(V.ym).filter(t => t.type !== 'tr' && t.cat));
   const last = Q && L.length ? L.reduce((m, t) => t.date > m ? t.date : m, L[0].date) : '';
   const ago = last ? Math.round((pd(today()) - pd(last)) / 864e5) : 0, agoTxt = ago === 0 ? '今天' : ago === 1 ? '昨天' : ago > 0 ? ago + ' 天前' : '';
   const ymd = d => d.slice(0, 4) + '/' + md(d);
   let h = `<h2 class="pt">${esc(pname('list'))}</h2>
-  ${Q ? `<div class="card"><div style="font-weight:800;margin-bottom:6px">「${esc(Q)}」全部月份找到 <span class="num">${L.length}</span> 筆</div>${last ? `<div class="grid3" style="text-align:center"><div><div class="lab">上一次</div><b class="num">${ymd(last)}</b><div class="hint">${agoTxt}</div></div><div><div class="lab">支出合計</div><b class="num exp">${fmt(e)}</b></div><div><div class="lab">平均一次</div><b class="num">${fmt(Math.round(e / Math.max(1, L.filter(t => t.type === 'exp').length)))}</b></div></div>` : '<div class="hint">找不到，換個說法試試（例如只打「糯米」）</div>'}</div>` : `<div class="card"><div class="grid3" style="text-align:center"><div><div class="lab">支出</div><b class="num exp">${fmt(e)}</b></div><div><div class="lab">收入</div><b class="num inc">${fmt(i)}</b></div><div><div class="lab">結餘</div><b class="num">${fmt(i - e)}</b></div></div></div>`}
+  ${Q ? `<div class="card"><div style="font-weight:800;margin-bottom:6px">「${esc(Q)}」全部月份找到 <span class="num">${L.length}</span> 筆</div>${last ? `<div class="grid3" style="text-align:center"><div><div class="lab">上一次</div><b class="num">${ymd(last)}</b><div class="hint">${agoTxt}</div></div><div><div class="lab">支出合計</div><b class="num exp">${fmt(e)}</b></div><div><div class="lab">平均一次</div><b class="num">${fmt(Math.round(e / Math.max(1, L.filter(t => t.type === 'exp').length)))}</b></div></div>` : '<div class="hint">找不到，換個說法試試（例如只打「糯米」）</div>'}</div>` : `<div class="card"><div class="grid3" style="text-align:center"><div><div class="lab">支出</div><b class="num exp">${fmt(e)}</b></div><div><div class="lab">收入</div><b class="num inc">${fmt(i)}</b></div><div><div class="lab">結餘</div><b class="num">${fmt(i - e)}</b></div></div>${pe ? `<div class="hint" style="text-align:center;margin-top:6px">${f.book === 'pub' ? '' : '另有公帳 ' + fmt(pe) + '（不算在上面）'}</div>` : f.book === 'pub' ? '<div class="hint" style="text-align:center;margin-top:6px">只看公帳</div>' : ''}</div>`}
   <div class="row" style="margin-bottom:8px;position:relative"><input placeholder="🔍 搜尋全部月份，例如：糯米腸" style="padding-right:40px" value="${esc(f.q)}" oninput="V.lf.q=this.value;clearTimeout(V._q);V._q=setTimeout(()=>{render();const s=document.querySelector('#page input');s.focus();s.setSelectionRange(s.value.length,s.value.length)},350)">${Q ? `<button aria-label="清除搜尋" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);width:30px;height:30px;border-radius:15px;background:var(--chip);color:var(--sub);font-weight:800" onclick="V.lf.q='';render()">✕</button>` : ''}</div>
   <div class="chips" style="margin-bottom:6px">${[['all','全部'],['exp','支出'],['inc','收入'],['tr','資金流動']].map(x => `<button class="chipbtn ${f.type === x[0] ? 'on' : ''}" onclick="V.lf.type='${x[0]}';render()">${x[1]}</button>`).join('')}
+  <label class="chipbtn ${f.book ? 'on' : ''}" style="position:relative;display:inline-flex;align-items:center">${f.book === 'pub' ? '公帳' : f.book === 'own' ? '私帳' : '帳別 ▾'}<select style="position:absolute;inset:0;opacity:0" onchange="V.lf.book=this.value;render()"><option value="" ${!f.book ? 'selected' : ''}>公帳＋私帳</option><option value="own" ${f.book === 'own' ? 'selected' : ''}>只看私帳</option><option value="pub" ${f.book === 'pub' ? 'selected' : ''}>只看公帳</option></select></label>
   <label class="chipbtn ${f.cat ? 'on' : ''}" style="position:relative;display:inline-flex;align-items:center">${f.cat ? esc((cat(f.cat) || {}).name) : '分類 ▾'}<select style="position:absolute;inset:0;opacity:0" onchange="V.lf.cat=this.value;render()"><option value="">全部分類</option>${usedCats.map(c => `<option value="${c.id}" ${c.id === f.cat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label></div>`;
   if (!L.length && !Q) h += `<div class="card"><div class="empty">這個月還沒有紀錄<br><br><button class="btn y" onclick="UI.go('quick')">去記一筆</button></div></div>`;
   for (const d of Object.keys(days)) {
-    const de = sum(days[d].filter(t => t.type === 'exp'), t => t.amt);
+    const de = sum(days[d].filter(t => t.type === 'exp' && (f.book === 'pub' || !isPub(t))), t => t.amt);
     h += `<div class="dayhd"><span class="num">${Q ? ymd(d) : md(d)}（${wk(d)}）</span><span class="num">${de ? '支出 ' + fmt(de) : ''}</span></div><div class="card" style="padding:2px 12px">${days[d].map(t => txRow(t)).join('')}</div>`;
   }
   return h + `<button class="btn block" style="margin-top:6px" onclick="TX.newPrefill({date:V.ym===ymOf(today())?today():V.ym+'-01'})">＋ 補記一筆（可選任何日期）</button>`;
@@ -1228,6 +1250,7 @@ P.dash = () => {
   let h = `<h3 class="st" style="margin-top:0"><span>本月總覽</span></h3>
   <div class="chips" style="margin-bottom:12px"><button class="chipbtn ${!daily ? 'on' : ''}" onclick="S.settings.dailyMode='all';save();render()">含旅遊</button><button class="chipbtn ${daily ? 'on' : ''}" onclick="S.settings.dailyMode='daily';save();render()">僅看日常</button></div>
   <div class="grid3">${[['inc', '本月收入', m.i, '📈', 3, '看收入明細'], ['exp', '本月支出', m.e, '📉', 0, '看支出明細'], ['all', '淨結餘', m.n, '👛', 4, '看本月明細']].map(k => `<button class="kpi" onclick="DASH.pie('${k[0]}')"><span class="go">›</span><span class="ic" style="background:${PAL[k[4]]}">${k[3]}</span><div class="k1">${k[1]}</div><div class="k2 ${k[0] === 'all' && k[2] < 0 ? 'exp' : ''}">${fmt(k[2])}</div><div class="k3">${k[5]}</div></button>`).join('')}</div>
+  ${m.pn ? `<button class="card between" style="width:100%;margin-top:var(--gap);padding:12px 16px;text-align:left" onclick="V.lf.book='pub';V.lf.q='';V.lf.type='all';V.lf.cat='';UI.go('list')"><span><b>公帳另計</b><span class="sub" style="font-size:12px">・${m.pn} 筆，不算在上面的支出</span></span><span class="num" style="font-weight:800">${fmt(m.pe)} ›</span></button>` : ''}
   <div class="card" style="margin-top:var(--gap)"><div class="grid2" style="align-items:center"><button class="row" style="text-align:left" onclick="UI.go('budget')">${ring(rate == null ? 0 : Math.max(0, rate), 'var(--sky)', 64)}<div style="min-width:0"><b>儲蓄率 ${rate == null ? '—' : Math.round(rate * 100) + '%'}</b><div class="sub" style="font-size:12px">${rate == null ? '記了收入才算得出來' : '收入扣掉支出的比例'}</div></div></button>
   <button style="text-align:left;border-left:1px solid var(--line);padding-left:12px" onclick="UI.go('budget')"><b>每日建議可花</b><div class="num" style="font-size:18px;font-weight:800">${fmt(daily$)}</div><div class="sub" style="font-size:12px">${isCur ? '剩餘 ' + daysLeft + ' 天' : '只算本月'}${tb ? '' : '・尚未設預算'}</div></button></div></div>
   <div class="grid3">${[['資產總額', nw.A, '看資產明細', ''], ['負債剩餘', nw.D, '看負債明細', 'exp'], ['淨資產', nw.N, '看資產與負債', nw.N < 0 ? 'exp' : '']].map(k => `<button class="kpi l" onclick="DASH.accts()"><span class="go">›</span><div class="lab">${k[0]}</div><div class="k2 ${k[3]}">${fmt(k[1])}</div><div class="sub" style="font-size:12px;white-space:nowrap">${k[2]}</div></button>`).join('')}</div>
@@ -1266,9 +1289,9 @@ const DASH = {
 P.person = () => {
   const mem = S.settings.members, who = mem.includes(S.settings.person) ? S.settings.person : mem[mem.length - 1];
   const months = Array.from({length: 12}, (_, i) => ymAdd(V.ym, i - 11));
-  const of = ym => S.tx.filter(t => t.type === 'exp' && t.forWhom === who && ymOf(t.date) === ym);
+  const of = ym => S.tx.filter(t => t.type === 'exp' && !isPub(t) && t.forWhom === who && ymOf(t.date) === ym);
   const vals = months.map(ym => sum(of(ym), t => t.amt)), L = of(V.ym).sort((a, b) => b.date.localeCompare(a.date)), tot = sum(L, t => t.amt);
-  const nz = vals.filter(v => v > 0), avg = nz.length ? sum(nz) / nz.length : 0, ytd = sum(S.tx.filter(t => t.type === 'exp' && t.forWhom === who && t.date.slice(0, 4) === V.ym.slice(0, 4)), t => t.amt), top = catTop(L, 6);
+  const nz = vals.filter(v => v > 0), avg = nz.length ? sum(nz) / nz.length : 0, ytd = sum(S.tx.filter(t => t.type === 'exp' && !isPub(t) && t.forWhom === who && t.date.slice(0, 4) === V.ym.slice(0, 4)), t => t.amt), top = catTop(L, 6);
   return `<h2 class="pt">${esc(pname('person'))}</h2>
   <div class="chips" style="margin-bottom:10px">${mem.map(m => `<button class="chipbtn ${m === who ? 'on' : ''}" onclick="S.settings.person='${esc(m)}';save();render()">${esc(m)}</button>`).join('')}</div>
   <div class="grid3">${[['本月', tot], ['月平均', avg], [V.ym.slice(0, 4) + ' 年', ytd]].map(x => `<div class="kpi l"><div class="lab">${x[0]}</div><div class="k2">${fmt(x[1])}</div></div>`).join('')}</div>
@@ -1280,7 +1303,7 @@ P.person = () => {
 /* ================= 年度統計 ================= */
 P.year = () => {
   const y = V.ym.slice(0, 4), ms = Array.from({length: 12}, (_, i) => y + '-' + pad2(i + 1)), D = ms.map(m => monthTotals(m, false));
-  const E = S.tx.filter(t => t.type === 'exp' && t.date.slice(0, 4) === y), ty = sum(D, d => d.e), ti = sum(D, d => d.i), cats = byCat(E);
+  const E = S.tx.filter(t => t.type === 'exp' && !isPub(t) && t.date.slice(0, 4) === y), ty = sum(D, d => d.e), ti = sum(D, d => d.i), cats = byCat(E);
   return `<h2 class="pt">${esc(pname('year'))}・${y}</h2>
   <div class="grid3">${[['全年收入', ti, 'inc'], ['全年支出', ty, 'exp'], ['全年結餘', ti - ty, ti - ty < 0 ? 'exp' : '']].map(x => `<div class="kpi l"><div class="lab">${x[0]}</div><div class="k2 ${x[2]}">${fmt(x[1])}</div></div>`).join('')}</div>
   <h3 class="st"><span>年度總表</span><span class="sub" style="font-size:12px;font-weight:400">單位 NT$</span></h3><div class="card" style="padding:6px 10px"><table class="t num"><colgroup><col style="width:52px"><col><col><col></colgroup><tr><th>月</th><th class="r">收入</th><th class="r">支出</th><th class="r">結餘</th></tr>${D.map((d, i) => `<tr onclick="V.ym='${ms[i]}';UI.go('dash')" style="${ms[i] === V.ym ? 'background:var(--chip)' : ''}"><td>${i + 1} 月</td><td class="r inc">${d.i ? fmt(d.i, '') : '—'}</td><td class="r exp">${d.e ? fmt(d.e, '') : '—'}</td><td class="r" style="font-weight:700">${d.i || d.e ? fmt(d.n, '') : '—'}</td></tr>`).join('')}<tr style="border-top:2px solid var(--line)"><td><b>合計</b></td><td class="r inc"><b>${fmt(ti, '')}</b></td><td class="r exp"><b>${fmt(ty, '')}</b></td><td class="r"><b>${fmt(ti - ty, '')}</b></td></tr></table></div>
@@ -1403,12 +1426,13 @@ const EX = {
     const head = (ws, row, n) => { const r = ws.getRow(row); r.height = 24; for (let i = 1; i <= n; i++) { const c = r.getCell(i); c.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: C.teal}}; c.font = {name: F, bold: true, color: {argb: C.white}, size: 11}; c.alignment = {vertical: 'middle', horizontal: c.alignment && c.alignment.horizontal || 'left'}; c.border = border; } };
     const body = (ws, from, to, n, money, cent) => { for (let r = from; r <= to; r++) { const row = ws.getRow(r); row.height = 20; for (let i = 1; i <= n; i++) { const c = row.getCell(i); c.border = border; c.font = Object.assign({name: F, size: 10.5, color: {argb: C.text}}, c.font && c.font.color ? {color: c.font.color, bold: c.font.bold} : {}); c.alignment = {vertical: 'middle', horizontal: c.alignment && c.alignment.horizontal || 'left'}; if ((money || []).includes(i)) { c.numFmt = '#,##0;[Color10]-#,##0'; c.font = Object.assign({}, c.font, {name: NF}); c.alignment = {vertical: 'middle', horizontal: 'right'}; } if ((cent || []).includes(i)) { c.numFmt = '#,##0.00'; c.font = Object.assign({}, c.font, {name: NF}); c.alignment = {vertical: 'middle', horizontal: 'right'}; } } } };
     const dateV = s => { const [a, b, c] = s.split('-').map(Number); return new Date(Date.UTC(a, b - 1, c)); };
-    const E = L.filter(t => t.type === 'exp'), I = L.filter(t => t.type === 'inc'), te = sum(E, t => t.amt), ti = sum(I, t => t.amt), nw = netWorth();
+    const LO = L.filter(t => !isPub(t)), PE = sum(L.filter(t => isPub(t) && t.type === 'exp'), t => t.amt);
+    const E = LO.filter(t => t.type === 'exp'), I = LO.filter(t => t.type === 'inc'), te = sum(E, t => t.amt), ti = sum(I, t => t.amt), nw = netWorth();
     /* --- 總覽 --- */
     const o = wb.addWorksheet('總覽', {views: [{showGridLines: false}], properties: {tabColor: {argb: C.teal}}});
     o.columns = [{width: 3}].concat(Array.from({length: 8}, () => ({width: 15})));
     o.mergeCells('B2:I2'); const t1 = o.getCell('B2'); t1.value = '我的記帳本・' + label; t1.font = {name: F, size: 18, bold: true, color: {argb: C.teal}}; o.getRow(2).height = 30;
-    o.mergeCells('B3:I3'); const t2 = o.getCell('B3'); t2.value = '匯出時間 ' + new Date().toLocaleString('zh-TW') + '・共 ' + L.length + ' 筆'; t2.font = {name: F, size: 10, color: {argb: C.sub}};
+    o.mergeCells('B3:I3'); const t2 = o.getCell('B3'); t2.value = '匯出時間 ' + new Date().toLocaleString('zh-TW') + '・共 ' + L.length + ' 筆' + (PE ? '・公帳另計 NT$' + Math.round(PE).toLocaleString() + '（不含在下方收支）' : ''); t2.font = {name: F, size: 10, color: {argb: C.sub}};
     const kpis = [['收入', ti, C.teal], ['支出', te, C.coral], ['結餘', ti - te, C.mustard], ['淨資產（目前）', nw.N, C.teal]];
     kpis.forEach((k, i) => { const col = 2 + i * 2; o.mergeCells(5, col, 5, col + 1); o.mergeCells(6, col, 6, col + 1); const a = o.getCell(5, col), b = o.getCell(6, col);
       a.value = k[0]; a.font = {name: F, size: 10, color: {argb: C.sub}}; b.value = Math.round(k[1]); b.numFmt = '"NT$"#,##0;-"NT$"#,##0'; b.font = {name: NF, size: 18, bold: true, color: {argb: k[2]}};
@@ -1421,7 +1445,7 @@ const EX = {
       o.getCell(r - 1, 2).value = '每月收支'; o.getCell(r - 1, 2).font = {name: F, bold: true, size: 12, color: {argb: C.teal}};
       ['月份', '收入', '支出', '結餘'].forEach((h, i) => { const c = o.getCell(r, 2 + i); c.value = h; if (i) c.alignment = {horizontal: 'right'}; });
  for (let i = 2; i <= 5; i++) { const c = o.getCell(r, i); c.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: C.teal}}; c.font = {name: F, bold: true, color: {argb: C.white}}; c.border = border; c.alignment = {vertical: 'middle', horizontal: i > 2 ? 'right' : 'left'}; }
-      const st = r + 1; ms.forEach((m, i) => { const mt = L.filter(t => ymOf(t.date) === m), a = sum(mt.filter(t => t.type === 'inc'), t => t.amt), b = sum(mt.filter(t => t.type === 'exp'), t => t.amt); o.getCell(st + i, 2).value = m.replace('-', '/'); o.getCell(st + i, 3).value = a; o.getCell(st + i, 4).value = b; o.getCell(st + i, 5).value = a - b; });
+      const st = r + 1; ms.forEach((m, i) => { const mt = LO.filter(t => ymOf(t.date) === m), a = sum(mt.filter(t => t.type === 'inc'), t => t.amt), b = sum(mt.filter(t => t.type === 'exp'), t => t.amt); o.getCell(st + i, 2).value = m.replace('-', '/'); o.getCell(st + i, 3).value = a; o.getCell(st + i, 4).value = b; o.getCell(st + i, 5).value = a - b; });
       for (let k = st; k < st + ms.length; k++) for (let i = 2; i <= 5; i++) { const c = o.getCell(k, i); c.border = border; c.font = {name: i > 2 ? NF : F, size: 10.5, color: {argb: i === 4 ? C.coral : C.text}}; if (i > 2) { c.numFmt = '#,##0;-#,##0'; c.alignment = {horizontal: 'right'}; } if ((k - st) % 2) c.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: C.zebra}}; }
       r = st + ms.length + 3;
     }
@@ -1432,16 +1456,16 @@ const EX = {
     cs.forEach((x, i) => { const k = r + 1 + i; const a = o.getCell(k, 2), b = o.getCell(k, 3), c = o.getCell(k, 4), d = o.getCell(k, 5); a.value = x.name; a.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: hx(catBg(x.c))}}; b.value = x.v; b.numFmt = '#,##0'; c.value = te ? x.v / te : 0; c.numFmt = '0.0%'; d.value = x.n; [a, b, c, d].forEach((q, j) => { q.border = border; q.font = {name: j ? NF : F, size: 10.5, bold: !j, color: {argb: j === 2 ? C.mustard : C.text}}; q.alignment = {vertical: 'middle', horizontal: j ? 'right' : 'left'}; }); });
     /* --- 明細 --- */
     const ws = wb.addWorksheet('明細', {views: [{state: 'frozen', ySplit: 1, showGridLines: false}], properties: {tabColor: {argb: C.mustard}}});
-    ws.columns = [['日期', 13], ['類型', 10], ['分類', 14], ['項目', 28], ['支付方式／帳戶', 18], ['轉入帳戶', 14], ['誰付的', 9], ['為誰花', 9], ['幣別', 7], ['外幣金額', 12], ['金額 NT$', 13], ['專案', 14]].map(c => ({header: c[0], width: c[1]}));
-    L.forEach(t => { const p = S.projects.find(x => x.id === t.proj); ws.addRow([dateV(t.date), {exp: '支出', inc: '收入', tr: '資金流動'}[t.type], t.type === 'tr' ? '' : catName(t), t.note || '', acctName(t.acct), t.type === 'tr' ? acctName(t.to) : '', t.payer || '', t.forWhom || '', t.cur || 'TWD', t.famt || null, t.amt, p ? p.name : '']); });
+    ws.columns = [['日期', 13], ['類型', 10], ['分類', 14], ['項目', 28], ['支付方式／帳戶', 18], ['轉入帳戶', 14], ['誰付的', 9], ['為誰花', 9], ['幣別', 7], ['外幣金額', 12], ['金額 NT$', 13], ['專案', 14], ['帳別', 8]].map(c => ({header: c[0], width: c[1]}));
+    L.forEach(t => { const p = S.projects.find(x => x.id === t.proj); ws.addRow([dateV(t.date), {exp: '支出', inc: '收入', tr: '資金流動'}[t.type], t.type === 'tr' ? '' : catName(t), t.note || '', acctName(t.acct), t.type === 'tr' ? acctName(t.to) : '', t.payer || '', t.forWhom || '', t.cur || 'TWD', t.famt || null, t.amt, p ? p.name : '', t.type === 'tr' ? '' : t.book === 'pub' ? '公帳' : '私帳']); });
     [10, 11].forEach(i => ws.getColumn(i).alignment = {horizontal: 'right'}); ws.getColumn(1).alignment = {horizontal: 'right'};
-    head(ws, 1, 12); [1, 10, 11].forEach(i => ws.getRow(1).getCell(i).alignment = {vertical: 'middle', horizontal: 'right'});
-    body(ws, 2, L.length + 1, 12, [11], [10]);
+    head(ws, 1, 13); [1, 10, 11].forEach(i => ws.getRow(1).getCell(i).alignment = {vertical: 'middle', horizontal: 'right'});
+    body(ws, 2, L.length + 1, 13, [11], [10]);
     L.forEach((t, i) => { const row = ws.getRow(i + 2); const d = row.getCell(1); d.numFmt = 'yyyy-mm-dd'; d.font = {name: NF, size: 10.5}; d.alignment = {horizontal: 'right', vertical: 'middle'};
       const ty = row.getCell(2); ty.font = {name: F, size: 10.5, bold: true, color: {argb: t.type === 'exp' ? C.coral : t.type === 'inc' ? C.teal : C.mustard}};
       if (t.type !== 'tr') { const cc = row.getCell(3); cc.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: hx(catBg(cat(t.cat)))}}; cc.alignment = {horizontal: 'center', vertical: 'middle'}; }
       if (i % 2) for (const k of [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12]) row.getCell(k).fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: C.zebra}}; });
-    ws.autoFilter = {from: {row: 1, column: 1}, to: {row: Math.max(1, L.length + 1), column: 12}};
+    ws.autoFilter = {from: {row: 1, column: 1}, to: {row: Math.max(1, L.length + 1), column: 13}};
     const tr = L.length + 2; ws.getCell(tr, 10).value = '支出合計'; ws.getCell(tr, 11).value = te; ws.getCell(tr, 10).font = {name: F, bold: true}; ws.getCell(tr, 11).font = {name: NF, bold: true, color: {argb: C.coral}}; ws.getCell(tr, 11).numFmt = '#,##0'; ws.getCell(tr, 10).alignment = ws.getCell(tr, 11).alignment = {horizontal: 'right'};
     /* --- 訂閱 --- */
     const sw = wb.addWorksheet('訂閱', {views: [{state: 'frozen', ySplit: 1, showGridLines: false}], properties: {tabColor: {argb: C.coral}}});
@@ -1555,7 +1579,7 @@ const SY = {
       let note = (parent ? o.cat + '・' : '') + o.name;
       if (o.shop && o.name.indexOf(o.shop) < 0 && o.shop.indexOf(o.name) < 0) note += '（' + o.shop + '）';
       if (o.note) note += '｜' + o.note;
-      if (o.book === '公帳') note = '【公帳】' + note;
+      // 公帳另存在 tx.book
       let acctId = '';
       if (o.pay) {
         const cd = r.cards.find(x => x.name === o.pay) || r.cards.find(x => x.keys.split(',').some(k => k.trim() && k.trim() === o.pay));
@@ -1565,7 +1589,7 @@ const SY = {
         acctId = a.id;
       }
       const ts = Date.parse(o.time.replace(' ', 'T') + ':00+08:00') || Date.now();
-      addTx({type, date: o.time.slice(0, 10), amt: o.amt, cur: 'TWD', cat: c.id, note, acct: acctId, payer: S.settings.defPayer, forWhom: S.settings.defFor, src: 'old', ts, old: {id: o.id, cat: o.cat, pay: o.pay, book: o.book, tag: o.tag}});
+      addTx({type, date: o.time.slice(0, 10), amt: o.amt, cur: 'TWD', cat: c.id, note, acct: acctId, payer: S.settings.defPayer, forWhom: S.settings.defFor, src: 'old', ts, book: o.book === '公帳' ? 'pub' : undefined, old: {id: o.id, cat: o.cat, pay: o.pay, book: o.book, tag: o.tag}});
       n++;
     }
     if (!seen) return;
@@ -1604,12 +1628,12 @@ const SAY = {text: '', rows: [], busy: false, msg: '', err: false, acct: '',
     const a = document.getElementById('sayacct'); if (a) SAY.acct = a.value;
     document.querySelectorAll('.strow').forEach(r => { const o = SAY.rows[+r.dataset.i]; if (!o) return;
       o.date = r.querySelector('.sd').value || o.date; const cv = r.querySelector('.sc').value; o.type = cv.split(':')[0]; o.cat = cv.split(':')[1];
-      o.note = r.querySelector('.sn').value.trim(); o.amt = r.querySelector('.sa').value; });
+      o.note = r.querySelector('.sn').value.trim(); o.amt = r.querySelector('.sa').value; o.book = r.querySelector('.sb').dataset.b || ''; });
   },
   local(text) {  // 連不上 Google 時：用頓號、逗號、換行拆開，最後一個數字當金額
     const T = today(), out = [];
     for (let s of String(text).split(/[、，,；;\n]+/)) {
-      s = s.trim(); if (!s) continue;
+      s = cnAmt(s.trim().replace(/[。！？]+$/, '')); if (!s) continue;
       let date = T; if (/前天/.test(s)) date = addDays(T, -2); else if (/昨天|昨晚/.test(s)) date = addDays(T, -1);
       const m = s.match(/(\d+(?:\.\d+)?)\s*(元|塊)?(?!.*\d)/); if (!m) continue;
       const note = (s.slice(0, m.index) + s.slice(m.index + m[0].length)).replace(/昨天|前天|今天|花了|花|共|\$|NT/g, '').trim();
@@ -1634,6 +1658,14 @@ const SAY = {text: '', rows: [], busy: false, msg: '', err: false, acct: '',
       } catch (e) { rows = null; }
     }
     if (!rows) rows = SAY.local(text);
+    // 公帳：哪一段話有說「公帳」，那一筆就標公帳（品名裡的「公帳」兩字拿掉）
+    const segs = String(text).split(/[、，,；;\n]+/), allPub = /公帳/.test(text) && segs.filter(s => /\d/.test(s)).length <= 1;
+    rows.forEach(r => {
+      const key = (r.note || '').replace(/公帳/g, '').replace(/[・\s]/g, '').slice(0, 2);
+      const seg = segs.find(s => /公帳/.test(s) && key && s.replace(/\s/g, '').includes(key));
+      if (allPub || /公帳/.test(r.note || '') || seg) r.book = 'pub';
+      r.note = (r.note || '').replace(/[（(]?公帳[)）]?/g, ' ').replace(/\s+/g, ' ').trim();
+    });
     SAY.busy = false;
     if (!rows.length) { SAY.say('看不出金額，例如：午餐 150、珍奶 60', true); return; }
     SAY.rows = SAY.rows.filter(r => r.note || r.amt).concat(rows); SAY.text = ''; SAY.say('整理好了，確認表格沒問題就按「全部記下來」'); render();
@@ -1642,7 +1674,7 @@ const SAY = {text: '', rows: [], busy: false, msg: '', err: false, acct: '',
     SAY.keep(); const ok = SAY.rows.filter(r => +r.amt > 0); if (!ok.length) { SAY.say('表格裡沒有金額', true); return; }
     const acctId = SAY.acct || Q.acct || (payable()[0] || {}).id || '';
     for (const r of ok) {
-      addTx({type: r.type, date: r.date, amt: +r.amt, cur: 'TWD', cat: r.cat, note: r.note, acct: r.type === 'inc' ? ((acct(acctId) || {}).kind === 'asset' ? acctId : (assets()[0] || {}).id || '') : acctId, payer: S.settings.defPayer, forWhom: S.settings.defFor, src: 'say'});
+      addTx({type: r.type, date: r.date, amt: +r.amt, cur: 'TWD', cat: r.cat, note: r.note, book: r.book === 'pub' ? 'pub' : undefined, acct: r.type === 'inc' ? ((acct(acctId) || {}).kind === 'asset' ? acctId : (assets()[0] || {}).id || '') : acctId, payer: S.settings.defPayer, forWhom: S.settings.defFor, src: 'say'});
       if (r.note && r.cat) S.learn[r.note.toLowerCase()] = r.cat;
     }
     const tot = ok.reduce((s, r) => s + (r.type === 'exp' ? +r.amt : 0), 0);
@@ -1719,7 +1751,7 @@ P.say = () => {
   <h3 class="st"><span>登錄表格</span><button class="link" onclick="SAY.add()">＋ 新增一列</button></h3>
   <div class="card stbl" style="padding:6px 10px">
     <div class="strow sth"><span style="text-align:center">日期</span><span>品名／分類</span><span style="text-align:right;padding-right:6px">金額</span><span></span></div>
-    ${SAY.rows.length ? SAY.rows.map((r, i) => `<div class="strow" data-i="${i}"><label class="sdw num"><span>${md(r.date)}</span><input class="sd" type="date" value="${r.date}" onchange="this.previousElementSibling.textContent=md(this.value||today())"></label><input class="sn" value="${esc(r.note)}" placeholder="品名"><input class="sa num" type="number" inputmode="decimal" value="${r.amt}" placeholder="0"><button class="sx" onclick="SAY.del(${i})" aria-label="刪除這列">✕</button><span></span><select class="sc">${catOpts(r)}</select></div>`).join('') : '<div class="empty" style="padding:14px 0">打字或用說的，按「整理成表格」；也可以按「＋ 新增一列」直接填</div>'}
+    ${SAY.rows.length ? SAY.rows.map((r, i) => `<div class="strow" data-i="${i}"><label class="sdw num"><span>${md(r.date)}</span><input class="sd" type="date" value="${r.date}" onchange="this.previousElementSibling.textContent=md(this.value||today())"></label><input class="sn" value="${esc(r.note)}" placeholder="品名"><input class="sa num" type="number" inputmode="decimal" value="${r.amt}" placeholder="0"><button class="sx" onclick="SAY.del(${i})" aria-label="刪除這列">✕</button><span></span><select class="sc">${catOpts(r)}</select><button class="sb bookbtn ${r.book === 'pub' ? 'pub' : ''}" data-b="${r.book === 'pub' ? 'pub' : ''}" onclick="const p=this.dataset.b!=='pub';this.dataset.b=p?'pub':'';this.textContent=p?'公帳':'私帳';this.classList.toggle('pub',p)">${r.book === 'pub' ? '公帳' : '私帳'}</button></div>`).join('') : '<div class="empty" style="padding:14px 0">打字或用說的，按「整理成表格」；也可以按「＋ 新增一列」直接填</div>'}
   </div>
   ${SAY.rows.length ? `<div class="fr" style="margin-top:4px"><label>支付方式</label><select id="sayacct">${acctOpts(payable(), SAY.acct)}</select></div>
   <button class="savebtn" style="width:100%;margin-top:10px;letter-spacing:0;white-space:nowrap;font-size:17px" onclick="SAY.commit()">全部記下來（${n} 筆${sum ? '・' + fmt(sum) : ''}）</button>` : ''}
@@ -1729,7 +1761,10 @@ P.say = () => {
 (function sayCss() {
   const st = document.createElement('style');
   st.textContent = `.strow{display:grid;grid-template-columns:52px minmax(0,1fr) 84px 22px;gap:4px 6px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
-  .strow .sc{grid-column:2/4;height:30px!important;font-size:13px!important;color:var(--sub);background:transparent;border-color:transparent}
+  .strow .sc{grid-column:2/3;height:30px!important;font-size:13px!important;color:var(--sub);background:transparent;border-color:transparent}
+  .strow .sb{height:30px;font-size:13px}
+  .bookbtn{height:40px;border-radius:12px;background:var(--chip);color:var(--sub);font-weight:800;font-size:14px;white-space:nowrap;border:1.5px solid transparent}
+  .bookbtn.pub{background:var(--sky);color:#fff}
   .sdw{position:relative;display:grid;place-items:center;height:34px;border-radius:10px;background:var(--chip);font-size:14px;font-weight:700}
   .sdw .sd{position:absolute;inset:0;opacity:0;width:100%;height:100%}
   .strow:last-child{border-bottom:0}.strow.sth{font-size:12px;color:var(--sub);font-weight:700;padding:2px 0 4px}
@@ -1739,8 +1774,18 @@ P.say = () => {
   .micbtn.rec{background:var(--pink)!important;color:#fff!important}`;
   document.head.appendChild(st);
 })();
+/* ===== 公帳／私帳、為誰花預設「我」：舊資料補上 ===== */
+function migBook() {
+  let n = 0;
+  for (const t of S.tx) if (t.old && t.old.book === '公帳' && t.book !== 'pub') { t.book = 'pub'; t.note = (t.note || '').replace(/^【公帳】/, ''); n++; }
+  if (!S.settings.forMe) { S.settings.forMe = 1; if (S.settings.defFor === '全家') S.settings.defFor = '我'; Q.forWhom = S.settings.defFor; n++; }
+  return n;
+}
+// 有連 Google 的話，等同步完（帶入舊明細之後）再補，免得跟雲端版本衝突
+if (!SY.key) { if (migBook()) save(); }
+else { const io = SY.importOld; SY.importOld = async function () { const r = await io.apply(SY, arguments); if (migBook()) { save(); render(); } return r; }; }
 drawNav && drawNav();
-if (V.page === 'say') render();
+if (V.page === 'say' || V.page === 'quick') render();
 </script>
 </body>
 </html>
