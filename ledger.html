@@ -320,7 +320,7 @@ const DEF_MENU = [
 function freshState() {
   return {
     v: 1, created: today(),
-    settings: {name: '', theme: 'light', members: ['我', '全家', 'Jean', 'Fei'], person: 'Jean', defPayer: '我', defFor: '我', defAcct: '', dailyMode: 'all'},
+    settings: {name: '', theme: 'light', members: ['我', '全家', '媽咪', 'Corinne', 'Jean', 'Fei'], person: 'Jean', defPayer: '我', defFor: '我', defAcct: '', dailyMode: 'all'},
     menu: JSON.parse(JSON.stringify(DEF_MENU)), names: {}, favs: ['dash', 'list', 'subs', 'cards'],
     cats: DEF_CATS.map((c, i) => ({id: 'c' + i, type: c[0], name: c[1], icon: c[2], group: c[3], color: c[4], hidden: false})),
     accounts: [{id: 'a_cash', kind: 'asset', type: '現金', name: '現金', icon: '💵', init: 0}],
@@ -1779,6 +1779,7 @@ function migBook() {
   let n = 0;
   for (const t of S.tx) if (t.old && t.old.book === '公帳' && t.book !== 'pub') { t.book = 'pub'; t.note = (t.note || '').replace(/^【公帳】/, ''); n++; }
   if (!S.settings.forMe) { S.settings.forMe = 1; if (S.settings.defFor === '全家') S.settings.defFor = '我'; Q.forWhom = S.settings.defFor; n++; }
+  if (!S.settings.mem6) { const W = ['我', '全家', '媽咪', 'Corinne', 'Jean', 'Fei']; S.settings.members = W.concat(S.settings.members.filter(m => !W.includes(m))); S.settings.mem6 = 1; n++; }
   return n;
 }
 // 有連 Google 的話，等同步完（帶入舊明細之後）再補，免得跟雲端版本衝突
