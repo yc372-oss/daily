@@ -1807,13 +1807,14 @@ function migBook() {
   let n = 0;
   for (const t of S.tx) if (t.old && t.old.book === '公帳' && t.book !== 'pub') { t.book = 'pub'; t.note = (t.note || '').replace(/^【公帳】/, ''); n++; }
   if (!S.settings.forMe) { S.settings.forMe = 1; if (S.settings.defFor === '全家') S.settings.defFor = '我'; Q.forWhom = S.settings.defFor; n++; }
+  { const seen = {}; for (const c of S.cats) { if (seen[c.id]) { c.id = uid(); n++; } seen[c.id] = 1; } }  // 分類 id 重複就換新的（舊版補分類時的錯）
   if (!S.settings.cats7) {
-    const mk = (type, name, icon, group) => { let c = S.cats.find(x => x.type === type && x.name === name); if (!c) { c = {id: 'c' + uid().slice(0, 6), type, name, icon, group, color: type === 'inc' ? 3 : 4, hidden: false}; const ix = S.cats.map(x => x.type).lastIndexOf(type); S.cats.splice(ix + 1, 0, c); } else c.group = group; return c; };
+    const mk = (type, name, icon, group) => { let c = S.cats.find(x => x.type === type && x.name === name); if (!c) { c = {id: uid(), type, name, icon, group, color: type === 'inc' ? 3 : 4, hidden: false}; const ix = S.cats.map(x => x.type).lastIndexOf(type); S.cats.splice(ix + 1, 0, c); } else c.group = group; return c; };
     mk('exp', '房貸利息', '🏠', '財務'); const li = mk('exp', '貸款利息', '🏦', '財務');
     mk('inc', '房租收入', '🏘️', '固定收入'); mk('inc', '保單配息', '📑', '固定收入'); mk('inc', '代墊收回', '🤝', '收入');
-    for (const t of S.tx) if (t.old && t.old.id === 'T261219171824460') { t.cat = li.id; t.catName = li.name; }
     S.settings.cats7 = 1; n++;
   }
+  if (!S.settings.cats8) { const li = S.cats.find(x => x.type === 'exp' && x.name === '貸款利息'); if (li) for (const t of S.tx) if (t.old && t.old.id === 'T261219171824460') { t.cat = li.id; t.catName = li.name; } S.settings.cats8 = 1; n++; }
   if (!S.settings.mem6) { const W = ['我', '全家', '媽咪', 'Corinne', 'Jean', 'Fei']; S.settings.members = W.concat(S.settings.members.filter(m => !W.includes(m))); S.settings.mem6 = 1; n++; }
   return n;
 }
