@@ -449,6 +449,9 @@ function notify(key, title, body, icon, page) {
 }
 
 /* ================= 自動入帳引擎 ================= */
+// 訂閱和刷卡通知可能記到同一筆扣款：同金額、前後 3 天內就當成同一筆
+const subLike = (t, s) => (s.acct && t.acct === s.acct) || /apple|itunes|google|youtube|netflix|spotify|disney|訂閱/i.test(t.note || '') || (s.name && (t.note || '').toLowerCase().includes(s.name.toLowerCase().split(/[\s:：]/)[0]));
+function sameCharge(amt, date, pred) { return S.tx.find(t => t.type === 'exp' && Math.abs(t.amt - amt) < 1 && Math.abs(diffDays(t.date, date)) <= 3 && pred(t)); }
 function addTx(t) {
   t.id = t.id || uid(); t.ts = t.ts || Date.now();
   if (t.cat) { const c = cat(t.cat); if (c) t.catName = c.name; }
@@ -478,7 +481,9 @@ function runAuto() {
       if (s.want) { S.subs.splice(S.subs.indexOf(s), 1); notify('subgone' + s.id, s.name + ' 已取消', '標記想取消、到期沒續訂，已從清單移除', '👋', 'subs'); break; }
       let amt = s.amt, famt = null, rate = 1;
       if (s.cur && s.cur !== 'TWD') { const fx = S.fx[s.cur + '@last']; rate = fx ? fx.rate : 0; famt = s.amt; amt = Math.round(s.amt * rate); }
-      addTx({type: 'exp', date: s.next, amt, cur: s.cur || 'TWD', famt, rate, cat: s.cat, note: s.name, acct: s.acct, payer: S.settings.defPayer, forWhom: '我', src: 'sub', ref: s.id});
+      const dup = amt && sameCharge(amt, s.next, t => t.src === 'old' && !t.ref && subLike(t, s));
+      if (dup) { dup.ref = s.id; dup.cat = s.cat; const c = cat(s.cat); if (c) dup.catName = c.name; if (!(dup.note || '').includes(s.name)) dup.note = s.name + '・' + (dup.note || ''); }
+      else addTx({type: 'exp', date: s.next, amt, cur: s.cur || 'TWD', famt, rate, cat: s.cat, note: s.name, acct: s.acct, payer: S.settings.defPayer, forWhom: '我', src: 'sub', ref: s.id});
       if (s.cur && s.cur !== 'TWD' && !rate) notify('fxmiss' + s.id + s.next, s.name + ' 金額待確認', '沒抓到匯率，入帳金額先記 0，請到明細修改', '💱', 'list');
       posted++; s.next = addCycle(s.next, s.cycN || 1, s.cycU || 'm');
     }
@@ -1589,6 +1594,8 @@ const SY = {
         acctId = a.id;
       }
       const ts = Date.parse(o.time.replace(' ', 'T') + ':00+08:00') || Date.now();
+      const sd = type === 'exp' && sameCharge(o.amt, o.time.slice(0, 10), t => t.src === 'sub' && !t.old && subLike({note: note + ' ' + (o.name || '') + ' ' + (o.shop || ''), acct: acctId}, S.subs.find(s => s.id === t.ref) || {}));
+      if (sd) { sd.old = {id: o.id, cat: o.cat, pay: o.pay, book: o.book, tag: o.tag}; if (acctId) sd.acct = acctId; sd.date = o.time.slice(0, 10); n++; continue; }
       addTx({type, date: o.time.slice(0, 10), amt: o.amt, cur: 'TWD', cat: c.id, note, acct: acctId, payer: S.settings.defPayer, forWhom: S.settings.defFor, src: 'old', ts, book: o.book === '公帳' ? 'pub' : undefined, old: {id: o.id, cat: o.cat, pay: o.pay, book: o.book, tag: o.tag}});
       n++;
     }
