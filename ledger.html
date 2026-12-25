@@ -208,7 +208,11 @@ nav.bn .qbtn span.n{margin-top:34px}
 .hint{font-size:12px;color:var(--sub);margin:6px 2px}
 @media (max-height:720px){.cgrid{gap:2px}.cgrid .ic{width:34px;height:34px;flex-basis:34px;font-size:16px}.pad{gap:5px;padding:5px}.pad button{height:36px;font-size:19px}.qchip{height:38px}.savebtn{height:42px}.amtrow{padding-top:5px}.amtrow .big{font-size:26px}main{padding-top:12px}.qe{gap:6px}.seg button{height:32px}}
 @media (min-width:700px){.cgrid{grid-template-columns:repeat(6,1fr)}}
+/* 頁面切換列放在頂條裡：稍微壓縮快速記帳，維持一屏 */
+.top .dtab.inhead{margin:0 0 2px}.top .dtab.inhead a{height:24px;font-size:12px}
+@media (max-height:720px){body.hastabs .top{padding-bottom:6px}body.hastabs .pad button{height:30px}body.hastabs .savebtn{height:42px}body.hastabs .cgrid .ic{width:30px;height:30px;flex-basis:30px;font-size:15px}}
 </style>
+<script src="tabs.js"></script>
 </head>
 <body>
 <header class="top" id="top">
@@ -1794,6 +1798,8 @@ if (!SY.key) { if (migBook()) save(); }
 else { const io = SY.importOld; SY.importOld = async function () { const r = await io.apply(SY, arguments); if (migBook()) { save(); render(); } return r; }; }
 drawNav && drawNav();
 if (V.page === 'say' || V.page === 'quick') render();
+// 四個頁面的切換列（記一筆、記帳本、待辦、看板）
+if (window.DailyTabs) { DailyTabs.mount(document.getElementById('top'), true); document.body.classList.add('hastabs'); }
 </script>
 </body>
 </html>

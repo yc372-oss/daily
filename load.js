@@ -9,7 +9,7 @@
   if (!k) { document.getElementById('s').textContent = '請從試算表「記帳」選單裡的連結或 QR Code 開啟一次。'; return; }
   if (!m) history.replaceState(null, '', location.pathname + '#k=' + k);
   var key = 'page_' + page, cached = localStorage.getItem(key), shown = false;
-  function show(html) { shown = true; var go = function () { document.open(); document.write(html.split('@@K@@').join(k)); document.close(); }; if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go(); }
+  function show(html) { shown = true; var go = function () { document.open(); document.write(html.split('@@K@@').join(k)); document.close(); setTimeout(function () { if (window.DailyTabs) window.DailyTabs.mount(document.body); }, 0); }; if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go(); }
   var got = fetch(API + '?action=page&p=' + page).then(function (r) {
     if (!r.ok) throw new Error('錯誤 ' + r.status);
     return r.text();
