@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="旅遊手冊">
+<meta name="robots" content="noindex">
+<title>旅遊手冊</title>
+</head>
+<body style="font-family:-apple-system,'PingFang TC','Noto Sans TC',sans-serif;color:#777;text-align:center;padding-top:40vh">
+<div id="s">載入中…</div>
+<script>
+/* 旅遊手冊載入頁：畫面和資料都在 Google Apps Script，這裡沒有行程內容。
+   網址 # 後面的 f 是家人用的金鑰（跟家庭看板同一把），只留在這支手機，不會送到 GitHub。 */
+(function () {
+  var API = 'https://script.google.com/macros/s/AKfycbydQaY5WjpighIQq6AybwzmHvhS0sniYqnCxVNXxJ7eif1na1t7eYro398mivRPUH0v/exec';
+  var m = location.hash.match(/f=([A-Za-z0-9_-]+)/);
+  if (m) localStorage.setItem('fk', m[1]);
+  var k = m ? m[1] : localStorage.getItem('fk');
+  if (!k) { document.getElementById('s').textContent = '請用家人給的連結開啟一次。'; return; }
+  if (!m) history.replaceState(null, '', location.pathname + '#f=' + k);
+  var key = 'page_trip', cached = localStorage.getItem(key), shown = false;
+  function show(html) { shown = true; var go = function () { document.open(); document.write(html); document.close(); }; if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go(); }
+  var got = fetch(API + '?action=page&p=trip').then(function (r) {
+    if (!r.ok) throw new Error('錯誤 ' + r.status);
+    return r.text();
+  }).then(function (h) {
+    if (h.indexOf('<html') < 0) throw new Error('畫面內容不正確');
+    try { localStorage.setItem(key, h); } catch (e) {}
+    return h;
+  });
+  if (cached) show(cached);
+  got.then(function (h) {
+    if (!shown) show(h);
+    else if (h !== cached && !document.body.classList.contains('open')) location.reload();
+  }, function (e) {
+    if (!shown) document.getElementById('s').textContent = '載入失敗，請確認網路後重新整理（' + e.message + '）';
+  });
+})();
+</script>
+</body>
+</html>
