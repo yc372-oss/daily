@@ -1624,20 +1624,16 @@ const SY = {
     try { r = await SY.call('webLedgerOld', []); } catch (e) { return; }
     S.oldSeen = S.oldSeen || {};
     const MAP = {餐飲: '餐飲美食', 交通: '交通與愛車', 日用品: '日用品', 購物: '購物消費', 居家: '居住與水電', 醫療: '醫療保健', 教育: '教育學習', 娛樂: '休閒娛樂', 保險: '保險與稅費', 房貸: '貸款還款', 車貸: '貸款還款', 孝親: '人情交際', 其他: '其他支出', 薪資: '薪資', 其他收入: '其他收入'};
-    let n = 0, seen = 0;
-    for (const o of r.rows) {
-      if (S.oldSeen[o.id]) continue;
-      S.oldSeen[o.id] = 1; seen++;
-      if (o.status !== '正常' || (o.io !== '支出' && o.io !== '收入') || !o.amt) continue;
+    const EXACT = ['房貸利息', '貸款利息', '保單配息', '房租收入', '代墊收回'];
+    // 舊明細的一列 → 記帳本的欄位
+    const conv = o => {
       const type = o.io === '收入' ? 'inc' : 'exp', parent = r.parents[o.cat] || '', top = parent || o.cat;
-      const EXACT = ['房貸利息', '貸款利息', '保單配息', '房租收入', '代墊收回'];
       const nm = (EXACT.includes(o.cat) ? o.cat : '') || MAP[top] || top || (type === 'inc' ? '其他收入' : '其他支出');
       let c = S.cats.find(x => x.type === type && x.name === nm);
       if (!c) { c = {id: uid(), type, name: nm, icon: type === 'inc' ? '💰' : '📦', group: '舊系統', color: 8, hidden: false}; S.cats.push(c); }
       let note = (parent && !EXACT.includes(o.cat) ? o.cat + '・' : '') + o.name;
       if (o.shop && o.name.indexOf(o.shop) < 0 && o.shop.indexOf(o.name) < 0) note += '（' + o.shop + '）';
       if (o.note) note += '｜' + o.note;
-      // 公帳另存在 tx.book
       let acctId = '';
       if (o.pay) {
         const cd = r.cards.find(x => x.name === o.pay) || r.cards.find(x => x.keys.split(',').some(k => k.trim() && k.trim() === o.pay));
@@ -1646,12 +1642,42 @@ const SY = {
         if (!a) { a = {id: uid(), kind: 'card', name, type: '', icon: '💳', init: 0, closeDay: (cd && cd.close) || 25, payDay: (cd && cd.pay) || 10, limit: '', payFrom: '', rate: '', monthly: '', principal: '', endDate: ''}; S.accounts.push(a); }
         acctId = a.id;
       }
+      return {type, date: o.time.slice(0, 10), amt: o.amt, cat: c.id, note, acct: acctId, book: o.book === '公帳' ? 'pub' : ''};
+    };
+    const F = ['note', 'amt', 'date', 'cat', 'acct', 'book'];
+    const snap = v => { const m = {}; F.forEach(k => m[k] = v[k] || ''); return m; };
+    let n = 0, seen = 0, upd = 0;
+    const byOld = {}; S.tx.forEach(t => { if (t.old && t.old.id) byOld[t.old.id] = t; });
+    for (const o of r.rows) {
+      if (S.oldSeen[o.id]) {
+        /* 已帶入過：「明細」那邊事後改了（補商家、備註、改類別…）就跟著更新；你在記帳本自己改過的欄位不動 */
+        const t = byOld[o.id];
+        if (!t || o.status !== '正常' || !o.amt || (o.io !== '支出' && o.io !== '收入') || t.type === 'tr') continue;
+        const v = conv(o); if (v.type !== t.type) continue;
+        if (!t.imp) {  // 以前帶入的沒有留底：只有備註是「補充內容」時這次更新
+          const im = snap(v);  // 以「明細」現在的內容當底，之後再改才會跟著動
+          if (v.note !== t.note && (t.note || '') && v.note.indexOf(t.note) === 0) im.note = t.note;  // 只是補了商家／備註：這次就更新
+          t.imp = im;
+        }
+        let ch = false;
+        for (const k of F) {
+          const cur = t[k] || '', was = t.imp[k], nv = v[k] || '';
+          if (cur === was && nv !== cur) { if (nv) t[k] = nv; else delete t[k]; ch = true; }
+          t.imp[k] = nv;
+        }
+        if (ch) { const c = cat(t.cat); if (c) t.catName = c.name; upd++; }
+        continue;
+      }
+      S.oldSeen[o.id] = 1; seen++;
+      if (o.status !== '正常' || (o.io !== '支出' && o.io !== '收入') || !o.amt) continue;
+      const v = conv(o), type = v.type, note = v.note, acctId = v.acct;
       const ts = Date.parse(o.time.replace(' ', 'T') + ':00+08:00') || Date.now();
       const sd = type === 'exp' && sameCharge(o.amt, o.time.slice(0, 10), t => t.src === 'sub' && !t.old && subLike({note: note + ' ' + (o.name || '') + ' ' + (o.shop || ''), acct: acctId}, S.subs.find(s => s.id === t.ref) || {}));
-      if (sd) { sd.old = {id: o.id, cat: o.cat, pay: o.pay, book: o.book, tag: o.tag}; if (acctId) sd.acct = acctId; sd.date = o.time.slice(0, 10); n++; continue; }
-      addTx({type, date: o.time.slice(0, 10), amt: o.amt, cur: 'TWD', cat: c.id, note, acct: acctId, payer: S.settings.defPayer, forWhom: S.settings.defFor, src: 'old', ts, book: o.book === '公帳' ? 'pub' : undefined, old: {id: o.id, cat: o.cat, pay: o.pay, book: o.book, tag: o.tag}});
+      if (sd) { sd.old = {id: o.id, cat: o.cat, pay: o.pay, book: o.book, tag: o.tag}; if (acctId) sd.acct = acctId; sd.date = o.time.slice(0, 10); sd.imp = Object.assign(snap(v), {note: '__keep__'}); n++; continue; }
+      addTx({type, date: v.date, amt: o.amt, cur: 'TWD', cat: v.cat, note, acct: acctId, payer: S.settings.defPayer, forWhom: S.settings.defFor, src: 'old', ts, book: v.book || undefined, old: {id: o.id, cat: o.cat, pay: o.pay, book: o.book, tag: o.tag}, imp: snap(v)});
       n++;
     }
+    if (upd) { save(); render(); }
     if (!seen) return;
     save(); runAuto(); render();
     if (n) toast('從舊記帳系統帶入 ' + n + ' 筆');
