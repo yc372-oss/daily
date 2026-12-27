@@ -471,8 +471,9 @@ function runAuto() {
   const T = today(), curYm = ymOf(T); let posted = 0;
   // 固定支出／收入
   for (const f of S.fixed) {
-    if (f.paused) continue;
-    let ym = f.last ? ymAdd(f.last, 1) : ymOf(f.start || T);
+    if (f.paused || f.est) continue;  // est＝只估算（水電、電話這種金額會變的帳單），不自動記帳
+    const ev = Math.max(1, +f.every || 1);
+    let ym = f.last ? ymAdd(f.last, ev) : ymOf(f.start || T);
     while (ym <= curYm) {
       const d = dayIn(ym, f.day);
       if (d > T) break;
@@ -480,7 +481,7 @@ function runAuto() {
         addTx({type: f.type, date: d, amt: f.amt, cur: 'TWD', cat: f.cat, note: f.name, acct: f.acct, payer: S.settings.defPayer, forWhom: S.settings.defFor, src: 'fixed', ref: f.id});
         posted++;
       }
-      f.last = ym; ym = ymAdd(ym, 1);
+      f.last = ym; ym = ymAdd(ym, ev);
     }
   }
   // 訂閱
@@ -1008,11 +1009,24 @@ const INVF = {
 };
 
 /* ================= 固定支出／收入 ================= */
+const fxEvery = f => Math.max(1, +f.every || 1);
+const fxMonthly = f => (+f.amt || 0) / fxEvery(f);
+const fxCycTxt = f => { const e = fxEvery(f); return e === 12 ? '每年 ' + (+(f.start || today()).slice(5, 7)) + '/' + f.day : (e === 1 ? '每月' : '每 ' + e + ' 個月') + ' ' + f.day + ' 日'; };
 P.fixed = () => {
   const L = S.fixed.slice().sort((a, b) => a.day - b.day); const T = today();
-  const nextOf = f => { let ym = ymOf(T), d = dayIn(ym, f.day); if (d <= T || (f.last && ym <= f.last)) d = dayIn(ymAdd(ym, 1), f.day); if (f.start && d < f.start) d = dayIn(ymOf(f.start), f.day) < f.start ? dayIn(ymAdd(ymOf(f.start), 1), f.day) : dayIn(ymOf(f.start), f.day); return f.end && d > f.end ? '' : d; };
-  const sec = (type, title) => { const A = L.filter(f => f.type === type); return `<h3 class="st"><span>${title}</span><span class="num ${type}" style="font-size:14px">每月 ${fmt(sum(A.filter(f => !f.paused), f => f.amt))}</span></h3><div class="card" style="padding:2px 12px">${A.length ? `<table class="t"><colgroup><col style="width:44px"><col><col style="width:64px"><col style="width:96px"></colgroup>${A.map(f => { const c = cat(f.cat), n = nextOf(f); return `<tr onclick="FX.edit('${f.id}')"><td>${icHTML(c ? c.icon : '❔', c, 34)}</td><td><div class="nw" style="font-weight:700">${esc(f.name)}</div><div class="nw sub" style="font-size:12px">${esc(acctName(f.acct))}${f.paused ? '・暫停' : ''}</div></td><td class="r num sub">每月 ${f.day} 日</td><td class="r num" style="font-weight:800">${fmt(f.amt)}<div class="sub" style="font-size:11px;font-weight:400">${n ? '下次 ' + md(n) : '已結束'}</div></td></tr>`; }).join('')}</table>` : '<div class="empty">還沒有' + title + '</div>'}</div>`; };
-  return `<h2 class="pt">${esc(pname('fixed'))}</h2><div class="hint">到了每月指定日期會自動記進明細，不用按按鈕（打開 app 時補記到今天）。</div>${sec('exp', '固定支出')}${sec('inc', '固定收入')}<div class="grid2"><button class="btn y block" onclick="FX.edit('','exp')">＋ 固定支出</button><button class="btn g block" onclick="FX.edit('','inc')">＋ 固定收入</button></div>`;
+  const nextOf = f => { if (f.est) return ''; const ev = fxEvery(f); let ym = f.last ? ymAdd(f.last, ev) : ymOf(f.start || T), g = 0; while (g++ < 400) { const d = dayIn(ym, f.day); if (d > T && (!f.start || d >= f.start)) return f.end && d > f.end ? '' : d; ym = ymAdd(ym, ev); } return ''; };
+  // 每月固定支出總覽：固定支出（含估算帳單）＋訂閱，年繳／隔月繳都換算成每月平均；不含日常花費
+  const FE = L.filter(f => f.type === 'exp' && !f.paused), auto = FE.filter(f => !f.est), est = FE.filter(f => f.est);
+  const SB = S.subs.filter(s => s.next), subM = sum(SB, s => perMonth(subTWD(s), s.cycN || 1, s.cycU || 'm')), shareM = sum(SB, s => typeof shareMonthly === 'function' ? shareMonthly(s) : 0);
+  const autoM = sum(auto, fxMonthly), estM = sum(est, fxMonthly), totM = autoM + estM + subM - shareM;
+  const FI = L.filter(f => f.type === 'inc' && !f.paused), incM = sum(FI, fxMonthly);
+  const ln = (t, v, hint) => `<div class="between" style="font-size:14px;margin-top:6px"><span>${t}${hint ? `<span class="sub" style="font-size:12px">・${hint}</span>` : ''}</span><span class="num">${fmt(Math.round(v))}</span></div>`;
+  const ov = `<div class="card"><div class="lab">每月固定支出（不含日常花費）</div><div class="between" style="align-items:baseline"><b class="num exp" style="font-size:26px">${fmt(Math.round(totM))}</b><span class="sub num" style="font-size:13px">一年約 ${fmt(Math.round(totM * 12))}</span></div>
+    ${ln('固定支出', autoM, auto.length + ' 項，自動記帳')}${ln('帳單估算', estM, est.length ? est.length + ' 項，水電電話等，不自動記' : '還沒有')}${ln('訂閱', subM, SB.length + ' 項')}${shareM ? ln('朋友分攤', -shareM, '') : ''}
+    ${incM ? `<div style="border-top:1px solid var(--line);margin-top:10px;padding-top:8px">${ln('固定收入', incM, FI.length + ' 項')}${ln('固定收入 − 固定支出', incM - totM, '')}</div>` : ''}
+    <div class="hint" style="margin-top:8px">年繳、隔月繳都換算成每月平均。代墊（房客會還的水電）不算在內。</div></div>`;
+  const sec = (type, title) => { const A = L.filter(f => f.type === type); return `<h3 class="st"><span>${title}</span><span class="num ${type}" style="font-size:14px">月均 ${fmt(Math.round(sum(A.filter(f => !f.paused), fxMonthly)))}</span></h3><div class="card" style="padding:2px 12px">${A.length ? `<table class="t"><colgroup><col style="width:44px"><col><col style="width:78px"><col style="width:96px"></colgroup>${A.map(f => { const c = cat(f.cat), n = nextOf(f); return `<tr onclick="FX.edit('${f.id}')"><td>${icHTML(c ? c.icon : '❔', c, 34)}</td><td><div class="nw" style="font-weight:700">${esc(f.name)}</div><div class="nw sub" style="font-size:12px">${f.est ? '<span class="tag">估算</span> ' : ''}${esc(acctName(f.acct))}${f.paused ? '・暫停' : ''}</div></td><td class="r num sub" style="font-size:12px">${fxCycTxt(f)}</td><td class="r num" style="font-weight:800">${fmt(f.amt)}<div class="sub" style="font-size:11px;font-weight:400">${f.est ? '約略金額' : n ? '下次 ' + md(n) : '已結束'}</div></td></tr>`; }).join('')}</table>` : '<div class="empty">還沒有' + title + '</div>'}</div>`; };
+  return `<h2 class="pt">${esc(pname('fixed'))}</h2>${ov}<div class="hint" style="margin-top:10px">固定支出到了指定日期會自動記進明細；「估算」的帳單只用來算總額，實際金額照刷卡通知或你記的為準。訂閱在「訂閱管理」。</div>${sec('exp', '固定支出')}${sec('inc', '固定收入')}<div class="grid2"><button class="btn y block" onclick="FX.edit('','exp')">＋ 固定支出</button><button class="btn g block" onclick="FX.edit('','inc')">＋ 固定收入</button></div>`;
 };
 const FX = {
   edit(id, type) {
@@ -1023,11 +1037,13 @@ const FX = {
     <div class="fr"><label>金額 NT$</label><input type="number" inputmode="numeric" value="${f.amt}" onchange="FX.cur.amt=Math.round(+this.value)"></div>
     <div class="fr"><label>分類</label><select onchange="FX.cur.cat=this.value">${catOpts(f.type, f.cat)}</select></div>
     <div class="fr"><label>${f.type === 'exp' ? '支付方式' : '入帳帳戶'}</label><select onchange="FX.cur.acct=this.value">${acctOpts(f.type === 'inc' ? assets() : payable(), f.acct)}</select></div>
+    <div class="fr"><label>多久一次</label><select onchange="FX.cur.every=+this.value;FX.cur.last=''">${[[1, '每月'], [2, '每 2 個月'], [3, '每 3 個月'], [6, '每半年'], [12, '每年']].map(o => `<option value="${o[0]}" ${o[0] === fxEvery(f) ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></div>
+    ${f.type === 'exp' ? `<div class="fr"><label>只估算</label><div class="row"><button class="sw ${f.est ? 'on' : ''}" onclick="FX.cur.est=!FX.cur.est;this.classList.toggle('on')"></button><span class="sub" style="font-size:12px">水電、電話這種金額會變的，只算進總額，不自動記帳</span></div></div>` : ''}
     <div class="fr"><label>每月幾號</label><select onchange="FX.cur.day=+this.value">${Array.from({length: 31}, (_, i) => `<option value="${i + 1}" ${i + 1 === +f.day ? 'selected' : ''}>${i + 1} 日${i + 1 >= 29 ? '（小月記月底）' : ''}</option>`).join('')}</select></div>
     <div class="fr"><label>開始日</label><input type="date" value="${f.start}" onchange="FX.cur.start=this.value;FX.cur.last=''"></div>
     <div class="fr"><label>結束日</label><input type="date" value="${f.end || ''}" onchange="FX.cur.end=this.value"></div>
     ${id ? `<div class="fr"><label>暫停</label><button class="sw ${f.paused ? 'on' : ''}" onclick="FX.cur.paused=!FX.cur.paused;this.classList.toggle('on')"></button></div>` : ''}
-    <div class="hint">開始日之後，每月到了那天自動入帳；開始日若早於今天，會把之前的月份一起補記。</div>
+    <div class="hint">開始日之後，到了那天自動入帳（每 2 個月、每年的，從開始日那個月算起）；開始日若早於今天，會把之前的一起補記。</div>
     <div class="grid2" style="margin-top:12px">${id ? `<button class="btn block" style="color:var(--pink)" onclick="UI.confirm('刪除這個固定項目？（已入帳的紀錄會保留）',()=>{S.fixed=S.fixed.filter(x=>x.id!=='${id}');save();UI.closeSheet();render();},'刪除')">刪除</button>` : `<button class="btn block" onclick="UI.closeSheet()">取消</button>`}<button class="btn y block" onclick="FX.save()">儲存</button></div>`);
   },
   save() {
