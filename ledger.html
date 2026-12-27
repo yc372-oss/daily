@@ -1571,7 +1571,23 @@ const SY = {
     SY.rev = r.rev; SY.last = r.saved; if (g === SY.gen) SY.dirty = false; SY.keep(); SY.status();
     if (SY.dirty) SY.t = setTimeout(SY.push, 1500);
   },
-  conflict(r) {
+  /* 雲端比較新、這支手機也有還沒存的變更：不再詢問，自動合併。
+     以雲端為主（別的裝置或 Claude 改過、刪過的都保留），再把這支手機在雲端存檔之後才新增、雲端沒有的紀錄補進去。 */
+  conflict(r) { SY.merge(r); },
+  merge(r) {
+    let c; try { c = JSON.parse(r.data); } catch (e) { return SY.adopt(r); }
+    const cut = Date.parse(r.saved || '') || 0, ids = new Set(c.tx.map(t => t.id));
+    const oldIds = new Set(c.tx.filter(t => t.old && t.old.id).map(t => t.old.id));
+    const autoKey = t => t.ref && (t.src === 'fixed' || t.src === 'sub') ? t.src + t.ref + t.date : '';
+    const autos = new Set(c.tx.map(autoKey).filter(Boolean));
+    const add = S.tx.filter(t => !ids.has(t.id) && !(t.old && oldIds.has(t.old.id)) && !(autoKey(t) && autos.has(autoKey(t))) && (!cut || (t.ts || 0) > cut - 120000));
+    c.tx = c.tx.concat(add);
+    c.oldSeen = Object.assign({}, S.oldSeen || {}, c.oldSeen || {});
+    SY.adopt(Object.assign({}, r, {data: JSON.stringify(c)}));
+    if (add.length) { save(); toast('已和雲端合併，補上這支手機新記的 ' + add.length + ' 筆'); }
+  },
+  /* 舊的手動選擇畫面（保留給設定頁的「用這支手機的資料覆蓋雲端」等用途） */
+  conflictAsk(r) {
     let n = '?'; try { n = JSON.parse(r.data).tx.length; } catch (e) {}
     UI.sheet('雲端有比較新的資料', `<p style="font-size:15px;margin:6px 2px 16px">另一支手機或電腦在 ${esc(r.saved || '')} 存過記帳本（雲端 ${n} 筆，這裡 ${S.tx.length} 筆）。要用哪一份？</p>
       <div class="grid2"><button class="btn block" onclick="UI.closeSheet();SY.forceMine()">用這支手機的</button><button class="btn p block" onclick="UI.closeSheet();SY.useCloud()">用雲端的</button></div>`, {stack: true});
