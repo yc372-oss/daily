@@ -1639,12 +1639,16 @@ const SY = {
       if (o.shop && o.name.indexOf(o.shop) < 0 && o.shop.indexOf(o.name) < 0) note += '（' + o.shop + '）';
       if (o.note) note += '｜' + o.note;
       let acctId = '';
-      if (o.pay) {
+      const cash = S.accounts.find(x => x.id === 'a_cash') || S.accounts.find(x => x.name === '現金');
+      if (o.pay && /現金/.test(o.pay) && cash) acctId = cash.id;  // 付現金：記到現金帳戶，不是信用卡
+      else if (o.pay) {
         const cd = r.cards.find(x => x.name === o.pay) || r.cards.find(x => x.keys.split(',').some(k => k.trim() && k.trim() === o.pay));
-        const name = cd ? cd.name : '末四碼 ' + o.pay;
+        const same = !cd && S.accounts.find(x => x.name === o.pay);
+        if (same) { acctId = same.id; } else {
+        const name = cd ? cd.name : (/^\d{3,4}$/.test(o.pay) ? '末四碼 ' + o.pay : o.pay);
         let a = S.accounts.find(x => x.kind === 'card' && x.name === name);
         if (!a) { a = {id: uid(), kind: 'card', name, type: '', icon: '💳', init: 0, closeDay: (cd && cd.close) || 25, payDay: (cd && cd.pay) || 10, limit: '', payFrom: '', rate: '', monthly: '', principal: '', endDate: ''}; S.accounts.push(a); }
-        acctId = a.id;
+        acctId = a.id; }
       }
       return {type, date: o.time.slice(0, 10), amt: o.amt, cat: c.id, note, acct: acctId, book: o.book === '公帳' ? 'pub' : ''};
     };
@@ -1880,6 +1884,11 @@ function migBook() {
     mk('exp', '房貸利息', '🏠', '財務'); const li = mk('exp', '貸款利息', '🏦', '財務');
     mk('inc', '房租收入', '🏘️', '固定收入'); mk('inc', '保單配息', '📑', '固定收入'); mk('inc', '代墊收回', '🤝', '收入');
     S.settings.cats7 = 1; n++;
+  }
+  { // 付現金的被誤建成信用卡「末四碼 現金」：併回現金帳戶
+    const cash = S.accounts.find(x => x.id === 'a_cash') || S.accounts.find(x => x.name === '現金');
+    const bad = cash ? S.accounts.filter(x => x.kind === 'card' && /^末四碼\s*現金/.test(x.name)) : [];
+    for (const a of bad) { for (const t of S.tx) { if (t.acct === a.id) { t.acct = cash.id; if (t.imp && t.imp.acct === a.id) t.imp.acct = cash.id; } if (t.to === a.id) t.to = cash.id; } for (const f of S.fixed.concat(S.subs)) if (f.acct === a.id) f.acct = cash.id; S.accounts = S.accounts.filter(x => x !== a); n++; }
   }
   if (!S.settings.cats8) { const li = S.cats.find(x => x.type === 'exp' && x.name === '貸款利息'); if (li) for (const t of S.tx) if (t.old && t.old.id === 'T261219171824460') { t.cat = li.id; t.catName = li.name; } S.settings.cats8 = 1; n++; }
   if (!S.settings.mem6) { const W = ['我', '全家', '媽咪', 'Corinne', 'Jean', 'Fei']; S.settings.members = W.concat(S.settings.members.filter(m => !W.includes(m))); S.settings.mem6 = 1; n++; }
