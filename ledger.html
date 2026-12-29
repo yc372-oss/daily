@@ -462,6 +462,8 @@ function notify(key, title, body, icon, page) {
 /* ================= 自動入帳引擎 ================= */
 // 訂閱和刷卡通知可能記到同一筆扣款：同金額、前後 3 天內就當成同一筆
 const subLike = (t, s) => (s.acct && t.acct === s.acct) || /apple|itunes|google|youtube|netflix|spotify|disney|訂閱/i.test(t.note || '') || (s.name && (t.note || '').toLowerCase().includes(s.name.toLowerCase().split(/[\s:：]/)[0]));
+// 固定支出和實際紀錄是不是同一筆：有關鍵字（金額每月會變，例：房貸）就比關鍵字、金額差 3 成內；沒有就比同一張卡、同金額
+const fxHit = (f, text, acct, amt) => f.key ? new RegExp(f.key).test(text || '') && Math.abs(amt - f.amt) <= f.amt * 0.3 : !!(f.acct && acct === f.acct && Math.abs(amt - f.amt) < 1);
 function sameCharge(amt, date, pred) { return S.tx.find(t => t.type === 'exp' && Math.abs(t.amt - amt) < 1 && Math.abs(diffDays(t.date, date)) <= 3 && pred(t)); }
 function addTx(t) {
   t.id = t.id || uid(); t.ts = t.ts || Date.now();
@@ -480,7 +482,7 @@ function runAuto() {
       const d = dayIn(ym, f.day);
       if (d > T) break;
       // 刷卡的固定支出（例：每月保費）：這個月刷卡通知已經記到同一張卡、同金額，就併成一筆，不重複記
-      const fdup = d >= (f.start || '0') && f.type === 'exp' && f.acct && S.tx.find(t => t.type === 'exp' && t.src === 'old' && !t.ref && t.acct === f.acct && Math.abs(t.amt - f.amt) < 1 && ymOf(t.date) === ym);
+      const fdup = d >= (f.start || '0') && f.type === 'exp' && S.tx.find(t => t.type === 'exp' && t.src === 'old' && !t.ref && ymOf(t.date) === ym && fxHit(f, (t.note || '') + ' ' + ((t.old && t.old.cat) || ''), t.acct, t.amt));
       if (fdup) { fdup.ref = f.id; fdup.fxRef = 1; }
       else if (d >= (f.start || '0') && (!f.end || d <= f.end)) {
         addTx({type: f.type, date: d, amt: f.amt, cur: 'TWD', cat: f.cat, note: f.name, acct: f.acct, payer: S.settings.defPayer, forWhom: S.settings.defFor, src: 'fixed', ref: f.id});
@@ -1693,8 +1695,8 @@ const SY = {
       const v = conv(o), type = v.type, note = v.note, acctId = v.acct;
       const ts = Date.parse(o.time.replace(' ', 'T') + ':00+08:00') || Date.now();
       const sd = type === 'exp' && sameCharge(o.amt, o.time.slice(0, 10), t => t.src === 'sub' && !t.old && subLike({note: note + ' ' + (o.name || '') + ' ' + (o.shop || ''), acct: acctId}, S.subs.find(s => s.id === t.ref) || {}));
-      const fd = !sd && type === 'exp' && acctId && S.tx.find(t => t.src === 'fixed' && !t.old && t.type === 'exp' && t.acct === acctId && Math.abs(t.amt - o.amt) < 1 && ymOf(t.date) === ymOf(o.time.slice(0, 10)));
-      if (fd) { fd.old = {id: o.id, cat: o.cat, pay: o.pay, book: o.book, tag: o.tag}; fd.date = o.time.slice(0, 10); fd.imp = Object.assign(snap(v), {note: '__keep__', cat: '__keep__'}); n++; continue; }  // 固定支出那筆已先記了：改成實際刷卡日，不重複
+      const fd = !sd && type === 'exp' && S.tx.find(t => t.src === 'fixed' && !t.old && t.type === 'exp' && ymOf(t.date) === ymOf(v.date) && fxHit(S.fixed.find(f => f.id === t.ref) || {}, note + ' ' + (o.cat || ''), acctId, o.amt));
+      if (fd) { fd.old = {id: o.id, cat: o.cat, pay: o.pay, book: o.book, tag: o.tag}; fd.date = o.time.slice(0, 10); fd.amt = o.amt; if (acctId) fd.acct = acctId; fd.imp = Object.assign(snap(v), {note: '__keep__', cat: '__keep__'}); n++; continue; }  // 固定支出那筆已先記了：改成實際刷卡日，不重複
       if (sd) { sd.old = {id: o.id, cat: o.cat, pay: o.pay, book: o.book, tag: o.tag}; if (acctId) sd.acct = acctId; sd.date = o.time.slice(0, 10); sd.imp = Object.assign(snap(v), {note: '__keep__', cat: '__keep__'}); n++; continue; }
       addTx({type, date: v.date, amt: o.amt, cur: 'TWD', cat: v.cat, note, acct: acctId, payer: S.settings.defPayer, forWhom: S.settings.defFor, src: 'old', ts, book: v.book || undefined, old: {id: o.id, cat: o.cat, pay: o.pay, book: o.book, tag: o.tag}, imp: snap(v)});
       n++;
