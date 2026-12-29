@@ -672,7 +672,7 @@ const catOpts = (type, sel) => { const L = S.cats.filter(c => c.type === type &&
 function txRow(t, onclick) {
   const c = cat(t.cat); let icon = catIcon(t), title = t.note || catName(t), sub = [], amt, cls;
   if (t.type === 'tr') { icon = '🔄'; title = t.note || '資金流動'; sub.push(acctName(t.acct) + ' → ' + acctName(t.to)); amt = fmt(t.amt); cls = 'trf'; }
-  else { if (t.note) sub.push(catName(t)); sub.push(acctName(t.acct)); if (t.forWhom && t.forWhom !== S.settings.defFor) sub.push('為' + t.forWhom); amt = (t.type === 'exp' ? '-' : '+') + fmt(t.amt).replace('-', ''); cls = t.type; }
+  else { if (t.note) sub.push(catName(t)); sub.push(acctName(t.acct)); if (t.forWhom && t.forWhom !== S.settings.defFor) sub.push('為' + t.forWhom); amt = (+t.amt ? (t.type === 'exp' ? '-' : '+') : '') + fmt(t.amt).replace('-', ''); cls = t.type; }
   if (t.cur && t.cur !== 'TWD' && t.famt) sub.push(fmtF(t.famt, t.cur));
   if (t.inst) sub.push('分期 ' + t.inst.i + '/' + t.inst.n);
   if (t.book === 'pub') sub.unshift('公帳');
@@ -878,7 +878,7 @@ const TX = {
     UI.sheet(TX.isNew ? '補記一筆' : '修改紀錄', h);
   },
   save() {
-    const t = TX.cur; if (!(t.amt > 0)) return toast('請輸入金額'); if (t.type === 'tr' && (!t.to || t.to === t.acct)) return toast('轉出和轉入要選不同帳戶');
+    const t = TX.cur; if (t.amt === '' || t.amt == null || !(+t.amt >= 0) || (+t.amt === 0 && t.type === 'tr')) return toast('請輸入金額'); if (t.type === 'tr' && (!t.to || t.to === t.acct)) return toast('轉出和轉入要選不同帳戶');
     if (t.type === 'tr') { t.cat = ''; delete t.payer; delete t.forWhom; delete t.book; } else delete t.to;
     if (t.cat) { const c = cat(t.cat); if (c) t.catName = c.name; }
     if (TX.isNew) { addTx(t); S.lastTx = t.id; } else { const i = S.tx.findIndex(x => x.id === t.id); if (i >= 0) S.tx[i] = t; }
@@ -1656,6 +1656,10 @@ const SY = {
     const snap = v => { const m = {}; F.forEach(k => m[k] = v[k] || ''); return m; };
     let n = 0, seen = 0, upd = 0;
     const byOld = {}; S.tx.forEach(t => { if (t.old && t.old.id) byOld[t.old.id] = t; });
+    if (!S.settings.zero1) {  // 以前略過的 0 元紀錄補帶一次
+      S.settings.zero1 = 1;
+      for (const o of r.rows) if (o.amt === 0 && o.status === '正常' && !byOld[o.id]) delete S.oldSeen[o.id];
+    }
     for (const o of r.rows) {
       if (S.oldSeen[o.id]) {
         /* 已帶入過：「明細」那邊事後改了（補商家、備註、改類別…）就跟著更新；你在記帳本自己改過的欄位不動 */
@@ -1665,7 +1669,7 @@ const SY = {
         t.imp = t.imp || {};
         if (ex) { if (!t.imp.skip) { t.imp.skip = 1; if (!t.skip) { t.skip = true; upd++; } } continue; }
         if (t.imp.skip) { delete t.imp.skip; if (t.skip) { delete t.skip; upd++; } }  // 明細又改回正常
-        if (!o.amt) continue;
+        if (typeof o.amt !== 'number' || isNaN(o.amt)) continue;
         const v = conv(o); if (v.type !== t.type) continue;
         if (!('note' in t.imp)) {  // 以前帶入的沒有留底：只有備註是「補充內容」時這次更新
           const im = snap(v);  // 以「明細」現在的內容當底，之後再改才會跟著動
@@ -1682,7 +1686,7 @@ const SY = {
         continue;
       }
       S.oldSeen[o.id] = 1; seen++;
-      if (o.status !== '正常' || (o.io !== '支出' && o.io !== '收入') || !o.amt) continue;
+      if (o.status !== '正常' || (o.io !== '支出' && o.io !== '收入') || typeof o.amt !== 'number' || isNaN(o.amt) || o.amt < 0) continue;  // 0 元（例：自己帶便當）也帶進來
       const v = conv(o), type = v.type, note = v.note, acctId = v.acct;
       const ts = Date.parse(o.time.replace(' ', 'T') + ':00+08:00') || Date.now();
       const sd = type === 'exp' && sameCharge(o.amt, o.time.slice(0, 10), t => t.src === 'sub' && !t.old && subLike({note: note + ' ' + (o.name || '') + ' ' + (o.shop || ''), acct: acctId}, S.subs.find(s => s.id === t.ref) || {}));
