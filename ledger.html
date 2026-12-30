@@ -482,7 +482,7 @@ function runAuto() {
       const d = dayIn(ym, f.day);
       if (d > T) break;
       // 刷卡的固定支出（例：每月保費）：這個月刷卡通知已經記到同一張卡、同金額，就併成一筆，不重複記
-      const fdup = d >= (f.start || '0') && f.type === 'exp' && S.tx.find(t => t.type === 'exp' && t.src === 'old' && !t.ref && ymOf(t.date) === ym && fxHit(f, (t.note || '') + ' ' + ((t.old && t.old.cat) || ''), t.acct, t.amt));
+      const fdup = d >= (f.start || '0') && S.tx.find(t => t.type === f.type && t.src === 'old' && !t.ref && ymOf(t.date) === ym && fxHit(f, (t.note || '') + ' ' + ((t.old && t.old.cat) || ''), t.acct, t.amt));
       if (fdup) { fdup.ref = f.id; fdup.fxRef = 1; }
       else if (d >= (f.start || '0') && (!f.end || d <= f.end)) {
         addTx({type: f.type, date: d, amt: f.amt, cur: 'TWD', cat: f.cat, note: f.name, acct: f.acct, payer: S.settings.defPayer, forWhom: S.settings.defFor, src: 'fixed', ref: f.id});
@@ -1695,7 +1695,7 @@ const SY = {
       const v = conv(o), type = v.type, note = v.note, acctId = v.acct;
       const ts = Date.parse(o.time.replace(' ', 'T') + ':00+08:00') || Date.now();
       const sd = type === 'exp' && sameCharge(o.amt, o.time.slice(0, 10), t => t.src === 'sub' && !t.old && subLike({note: note + ' ' + (o.name || '') + ' ' + (o.shop || ''), acct: acctId}, S.subs.find(s => s.id === t.ref) || {}));
-      const fd = !sd && type === 'exp' && S.tx.find(t => t.src === 'fixed' && !t.old && t.type === 'exp' && ymOf(t.date) === ymOf(v.date) && fxHit(S.fixed.find(f => f.id === t.ref) || {}, note + ' ' + (o.cat || ''), acctId, o.amt));
+      const fd = !sd && S.tx.find(t => t.src === 'fixed' && !t.old && t.type === type && ymOf(t.date) === ymOf(v.date) && fxHit(S.fixed.find(f => f.id === t.ref) || {}, note + ' ' + (o.cat || ''), acctId, o.amt));
       if (fd) { fd.old = {id: o.id, cat: o.cat, pay: o.pay, book: o.book, tag: o.tag}; fd.date = o.time.slice(0, 10); fd.amt = o.amt; if (acctId) fd.acct = acctId; fd.imp = Object.assign(snap(v), {note: '__keep__', cat: '__keep__'}); n++; continue; }  // 固定支出那筆已先記了：改成實際刷卡日，不重複
       if (sd) { sd.old = {id: o.id, cat: o.cat, pay: o.pay, book: o.book, tag: o.tag}; if (acctId) sd.acct = acctId; sd.date = o.time.slice(0, 10); sd.imp = Object.assign(snap(v), {note: '__keep__', cat: '__keep__'}); n++; continue; }
       addTx({type, date: v.date, amt: o.amt, cur: 'TWD', cat: v.cat, note, acct: acctId, payer: S.settings.defPayer, forWhom: S.settings.defFor, src: 'old', ts, book: v.book || undefined, old: {id: o.id, cat: o.cat, pay: o.pay, book: o.book, tag: o.tag}, imp: snap(v)});
